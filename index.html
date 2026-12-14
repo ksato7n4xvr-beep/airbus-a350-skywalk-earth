@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Airbus A350 Skywalk Earth — 3D衛星フライトシミュレーター (PC / スマホ縦横 / VR対応)</title>
+  <meta
+    name="description"
+    content="実写衛星写真と実寸3D標高データ(DEM)で世界中を空中散歩できる次世代3DエアバスA350-900フライトシミュレーター。コックピット・客席窓・尾翼カメラなど8視点、PC・スマホ縦横画面・WebXR/スマホVR対応。"
+  />
+  <meta name="theme-color" content="#060e1a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <h1 class="sr-only">Airbus A350-900 XWB Skywalk Earth 3D衛星フライトシミュレーター</h1>
+
+  <!-- WebGL2 HDR 3D Viewport -->
+  <canvas id="sim-canvas" aria-label="3D Flight Simulator Viewport"></canvas>
+
+  <!-- 3D AR Floating Skywalk Landmark Pins -->
+  <div id="landmark-layer" aria-hidden="true"></div>
+
+  <!-- Notification Toast -->
+  <div id="toast-banner" role="status" aria-live="polite"></div>
+
+  <!-- Restore HUD Button when in Cinema Zen Mode -->
+  <button id="btn-exit-zen" class="hud-btn" type="button" title="HUDを再表示 (H)">
+    👁️ HUD表示
+  </button>
+
+  <!-- Smartphone Stereo VR Split-Screen Overlay -->
+  <div id="vr-stereo-overlay">
+    <div class="vr-center-divider"></div>
+    <div class="vr-floating-controls">
+      <button id="btn-vr-cycle-cam" class="hud-btn" type="button">🎥 視点切替</button>
+      <button id="btn-vr-recenter" class="hud-btn" type="button">🎯 正面リセット</button>
+      <button id="btn-vr-exit" class="hud-btn active-amber" type="button">✕ VR終了</button>
+    </div>
+  </div>
+
+  <!-- Main Avionics HUD -->
+  <main id="hud-root">
+    <!-- Top Bar -->
+    <header class="hud-top-row">
+      <button id="btn-location-header" class="glass-panel brand-location-btn" type="button" title="世界の絶景スポット・地名検索を開く (M)">
+        <div>
+          <div class="aircraft-tag">AIRBUS A350-900 XWB • 3D EARTH</div>
+          <div class="current-place-title">
+            <span>📍</span>
+            <span id="hud-place-name">富士山 &amp; 富士五湖</span>
+            <span style="font-size: 11px; color: var(--accent-sky)">▾</span>
+          </div>
+        </div>
+      </button>
+
+      <section class="glass-panel telemetry-strip" aria-label="Flight Telemetry">
+        <div class="tele-item">
+          <span class="tele-label">SPEED</span>
+          <span class="tele-val"><span id="hud-speed-kt">230</span><span class="tele-sub">KT</span></span>
+        </div>
+        <div class="tele-divider"></div>
+        <div class="tele-item">
+          <span class="tele-label">ALTITUDE</span>
+          <span class="tele-val"><span id="hud-alt-m">4,350</span><span class="tele-sub">M</span></span>
+        </div>
+        <div class="tele-divider"></div>
+        <div class="tele-item">
+          <span class="tele-label">HEADING</span>
+          <span class="tele-val"><span id="hud-hdg">198°</span></span>
+        </div>
+        <div class="tele-divider"></div>
+        <div class="tele-item">
+          <span class="tele-label">SOLAR</span>
+          <span class="tele-val"><span id="hud-time">16:36</span></span>
+        </div>
+      </section>
+
+      <nav class="top-actions" aria-label="Simulator Controls">
+        <button id="btn-open-world" class="hud-btn active-sky" type="button" title="世界の絶景ワープ & 地名検索 (M)">
+          🌍 <span class="btn-label-desktop">世界スポット</span>
+        </button>
+        <button id="btn-toggle-vr" class="hud-btn" type="button" title="WebXR / スマホ二眼VRモード (V)">
+          🥽 <span class="btn-label-desktop">VR</span>
+        </button>
+        <button id="btn-toggle-audio" class="hud-btn" type="button" title="Rolls-Royce Trent XWB エンジン音響">
+          🔇 <span id="lbl-audio" class="btn-label-desktop">音響</span>
+        </button>
+        <button id="btn-open-settings" class="hud-btn" type="button" title="時刻・地図・天候・機体設定">
+          ⚙️ <span class="btn-label-desktop">設定</span>
+        </button>
+        <button id="btn-fullscreen" class="hud-btn" type="button" title="全画面表示 (スマホ・PC)">
+          ⛶
+        </button>
+        <button id="btn-zen-mode" class="hud-btn" type="button" title="シネマ全画面 (H)">
+          👁️
+        </button>
+      </nav>
+    </header>
+
+    <!-- Mid HUD: Live Satellite Radar Mini-Map -->
+    <div class="hud-mid-area">
+      <div id="minimap-card" class="minimap-widget" title="クリックで世界スポット選択・地名検索">
+        <canvas id="minimap-canvas" width="240" height="240"></canvas>
+        <span class="minimap-north-badge">N</span>
+      </div>
+    </div>
+
+    <!-- Bottom Flight Deck -->
+    <footer class="hud-bottom-area">
+      <!-- Responsive Multi-Touch Virtual Airbus Side-Stick & Throttle Deck -->
+      <div id="touch-controls-deck" class="touch-deck">
+        <div class="stick-container">
+          <div id="virtual-stick-zone" class="virtual-stick-zone">
+            <div class="stick-crosshair-h"></div>
+            <div class="stick-crosshair-v"></div>
+            <div id="virtual-stick-knob" class="virtual-stick-knob"></div>
+          </div>
+          <span class="control-caption">AIRBUS SIDE-STICK</span>
+        </div>
+
+        <div class="right-flight-cluster">
+          <div class="quick-flight-pills">
+            <button id="btn-touch-autopilot" class="hud-btn" type="button">🧭 自動遊覧 AP</button>
+            <button id="btn-touch-boost" class="hud-btn" type="button">⚡ 高速BOOST</button>
+            <button id="btn-touch-gyro" class="hud-btn" type="button">📱 傾き操縦</button>
+          </div>
+
+          <div class="glass-panel throttle-tower">
+            <span class="tele-label">THR</span>
+            <div class="throttle-vertical-wrap">
+              <input id="throttle-slider" type="range" min="5" max="100" value="54" aria-label="Engine Thrust" />
+            </div>
+            <span id="lbl-throttle-pct" class="tele-val" style="font-size: 11px">54%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 8-Perspective Camera Selector + Quick Flight Assists -->
+      <div class="bottom-bar-row">
+        <div id="camera-strip" class="glass-panel camera-strip" role="tablist" aria-label="Camera Perspectives"></div>
+
+        <div class="desktop-assists">
+          <button id="btn-autopilot" class="hud-btn" type="button" title="手放しで景色を楽しめる自動遊覧クルーズ (P)">
+            🧭 自動遊覧 AP
+          </button>
+          <button id="btn-ar-pins" class="hud-btn active-sky" type="button" title="名所3DランドマークARピン表示">
+            📍 名所AR
+          </button>
+          <button id="btn-toggle-touch-ui" class="hud-btn" type="button" title="画面タッチ用ジョイスティックを表示">
+            🕹️ スティックUI
+          </button>
+        </div>
+      </div>
+
+      <!-- Subtle PC Keyboard & Mouse Controls Guide -->
+      <div class="kbd-hint-bar">
+        <span><span class="kbd-chip">S / ↓</span> 上昇</span>
+        <span><span class="kbd-chip">W / ↑</span> 下降</span>
+        <span><span class="kbd-chip">A / D</span> 旋回</span>
+        <span><span class="kbd-chip">Shift / Ctrl</span> 推力</span>
+        <span><span class="kbd-chip">Space</span> 高速ブースト</span>
+        <span><span class="kbd-chip">ドラッグ</span> 自由見回し</span>
+        <span><span class="kbd-chip">1〜8 / C</span> 視点切替</span>
+        <span><span class="kbd-chip">P</span> 自動遊覧</span>
+      </div>
+    </footer>
+  </main>
+
+  <!-- ================= WORLD DESTINATIONS & GLOBAL PLACE SEARCH MODAL ================= -->
+  <div id="world-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="world-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="world-modal-title" class="modal-title">🌍 世界の絶景フライト &amp; 地球どこでも検索</h2>
+        <button id="btn-close-world" class="modal-close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div>
+          <form id="place-search-form" class="search-row">
+            <input
+              id="place-search-input"
+              class="text-input"
+              type="text"
+              placeholder="世界中の都市・名所・山・島を検索 (例: 沖縄 美ら海, 大阪城, モンサンミッシェル, Sydney...)"
+            />
+            <button id="btn-place-search" class="primary-action-btn" type="submit">✈️ 検索して飛ぶ</button>
+          </form>
+          <div id="search-results-list" class="search-results-list" style="margin-top: 8px"></div>
+        </div>
+
+        <div id="destinations-grid" class="destinations-grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= SETTINGS, ENVIRONMENT, GOOGLE MAPS & AIRCRAFT SYSTEMS MODAL ================= -->
+  <div id="settings-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card narrow">
+      <div class="modal-header">
+        <h2 id="settings-modal-title" class="modal-title">⚙️ 環境・衛星マップ・Airbus A350 システム設定</h2>
+        <button id="btn-close-settings" class="modal-close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <!-- Time of Day -->
+        <div class="setting-group">
+          <div class="setting-label-row">
+            <span>☀️ 太陽時刻・ライティング (夜景・夕景対応)</span>
+            <span id="lbl-setting-time" style="font-family: var(--font-mono); color: var(--accent-amber)">16:36</span>
+          </div>
+          <input id="slider-time-of-day" type="range" min="0" max="24" step="0.1" value="16.6" style="width: 100%; accent-color: var(--accent-amber)" />
+          <div class="segmented-row">
+            <button class="seg-btn time-preset-btn" data-hour="6.3" type="button">🌅 朝焼け</button>
+            <button class="seg-btn time-preset-btn" data-hour="12.2" type="button">☀️ 快晴昼</button>
+            <button class="seg-btn time-preset-btn active" data-hour="16.7" type="button">🌇 黄金の夕景</button>
+            <button class="seg-btn time-preset-btn" data-hour="21.5" type="button">🌃 都市夜景</button>
+          </div>
+        </div>
+
+        <!-- Satellite & Google Maps Layer -->
+        <div class="setting-group">
+          <div class="setting-label-row">
+            <span>🛰️ 衛星写真・Googleマップレイヤー</span>
+          </div>
+          <div class="segmented-row">
+            <button id="btn-map-sat" class="seg-btn active" type="button">実写衛星 + 3D地形</button>
+            <button id="btn-map-hybrid" class="seg-btn" type="button">ハイブリッド地図・地名</button>
+          </div>
+          <div class="search-row" style="margin-top: 6px">
+            <input
+              id="input-google-3dtiles-key"
+              class="text-input"
+              type="password"
+              placeholder="任意: Google Maps Platform 3D Tiles APIキーを入力でGoogle 3D都市化"
+              style="font-size: 12px"
+            />
+            <button id="btn-apply-google-key" class="hud-btn" type="button">Google 3D適用</button>
+          </div>
+        </div>
+
+        <!-- Volumetric Clouds -->
+        <div class="setting-group">
+          <div class="setting-label-row"><span>☁️ 天候・3D立体雲</span></div>
+          <div class="segmented-row">
+            <button class="seg-btn cloud-preset-btn" data-cloud="clear" type="button">快晴クリア</button>
+            <button class="seg-btn cloud-preset-btn active" data-cloud="scattered" type="button">心地よい立体雲</button>
+            <button class="seg-btn cloud-preset-btn" data-cloud="dramatic" type="button">幻想的な雲海</button>
+          </div>
+        </div>
+
+        <!-- Airbus A350 Livery -->
+        <div class="setting-group">
+          <div class="setting-label-row"><span>🎨 Airbus A350-900 機体塗装 (Livery)</span></div>
+          <div id="livery-buttons-row" class="segmented-row"></div>
+        </div>
+
+        <!-- Flight Mode & Aircraft Flaps / Gear -->
+        <div class="setting-group">
+          <div class="setting-label-row"><span>🕹️ フライト物理 &amp; 機体機構</span></div>
+          <div class="segmented-row">
+            <button id="btn-mode-skywalk" class="seg-btn active" type="button">空中散歩 FBW (安定・快適)</button>
+            <button id="btn-mode-pro" class="seg-btn" type="button">リアル物理操縦 (Pro Sim)</button>
+          </div>
+          <div class="segmented-row" style="margin-top: 4px">
+            <button id="btn-cycle-flaps" class="seg-btn" type="button">フラップ: 0 (CLEAN)</button>
+            <button id="btn-toggle-gear" class="seg-btn" type="button">ランディングギア: UP</button>
+            <button id="btn-invert-pitch" class="seg-btn" type="button">ピッチ操作: 標準</button>
+          </div>
+        </div>
+
+        <!-- Android / GitHub Pages Deploy Package Download -->
+        <div class="setting-group">
+          <div class="setting-label-row"><span>📲 Android / Web公開パッケージ (PWA対応)</span></div>
+          <div class="segmented-row">
+            <a
+              id="btn-download-android-zip"
+              class="seg-btn active"
+              href="./skywalk-android-pwa.zip"
+              download="skywalk-android-pwa.zip"
+              style="text-decoration: none; text-align: center"
+            >
+              📦 公開用ビルド一式をダウンロード (ZIP)
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

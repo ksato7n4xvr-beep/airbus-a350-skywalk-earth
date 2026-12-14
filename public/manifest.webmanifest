@@ -1,0 +1,18 @@
+{
+  "name": "Airbus A350 Skywalk Earth",
+  "short_name": "A350 Skywalk",
+  "description": "実写衛星写真と3D標高データで世界中を空中散歩できる3D Airbus A350-900 フライトシミュレーター",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#060e1a",
+  "theme_color": "#060e1a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

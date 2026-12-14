@@ -1,2 +1,12 @@
-# airbus-a350-skywalk-earth
-Airbus A350-900 XWB 3D Satellite Flight Simulator (PC / Android PWA / iOS / WebXR VR)
+# Airbus A350-900 XWB Skywalk Earth — 3D衛星フライトシミュレーター
+
+実写衛星写真と実寸3D標高データ（Terrarium DEM）をストリーミング構築し、世界中を空中散歩できる3Dフライトシミュレーターです。
+PC・スマートフォン（Android / iOS の横画面・縦画面・PWA全画面アプリ）・VR（WebXR / スマホ二眼ステレオVR）に対応しています。
+
+## 主な特徴
+- **フォトリアル 3D Airbus A350-900 XWB**: 4種類の塗装、主翼しなり、22枚チタンファンブレードが回転する Rolls-Royce Trent XWB エンジン、ダブルストロボ灯
+- **高精細3Dインテリア視点**:
+  - **パイロット視点**: 6画面グラスコックピット（合成視界PFD、EGPWS地形＋垂直断面ND、ECAM、FMS MFD）、発光オーバーヘッドパネル、可動サイドスティック
+  - **客席視点（`28K` 主翼窓 / `6A` エンジン前窓）**: 滑らかな曲面窓枠、背面13.3インチライブ衛星マップIFE、頭上収納棚・読書灯・LEDムード照明
+- **世界16大絶景プリセット & 世界中の地名検索**
+- **Android / iOS PWA対応**: Chromeの「ホーム画面に追加」で全画面アプリとしてインストール可能
