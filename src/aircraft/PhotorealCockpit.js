@@ -101,6 +101,165 @@ export class PhotorealCockpit {
     return tex;
   }
 
+  _createHeatedWindshieldTexture(isFrontPane = true) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 1024;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 1024, 1024);
+
+    // 1. Subtle Airbus ITO Anti-Ice Dichroic Laminated Glass Sheen (crystal-clear center, cool cyan/gold edge tint)
+    const edgeTint = ctx.createRadialGradient(512, 540, 210, 512, 512, 720);
+    edgeTint.addColorStop(0.0, 'rgba(190, 235, 255, 0.035)');
+    edgeTint.addColorStop(0.68, 'rgba(125, 211, 252, 0.075)');
+    edgeTint.addColorStop(0.9, 'rgba(251, 191, 36, 0.14)'); // gold ITO anti-ice coating near perimeter
+    edgeTint.addColorStop(1.0, 'rgba(15, 23, 42, 0.42)');
+    ctx.fillStyle = edgeTint;
+    ctx.fillRect(0, 0, 1024, 1024);
+
+    // 2. Top Tinted Sun-Glare Gradient Band across upper 14% of cockpit windshield
+    const topVisorGrad = ctx.createLinearGradient(0, 0, 0, 185);
+    topVisorGrad.addColorStop(0, 'rgba(8, 28, 56, 0.42)');
+    topVisorGrad.addColorStop(0.6, 'rgba(14, 65, 115, 0.16)');
+    topVisorGrad.addColorStop(1, 'rgba(14, 65, 115, 0.0)');
+    ctx.fillStyle = topVisorGrad;
+    ctx.fillRect(0, 0, 1024, 185);
+
+    // 3. Soft Diagonal Aviation Glass Specular Glint Bands (simulates thick 5-ply laminated glass internal reflection)
+    ctx.save();
+    ctx.translate(512, 512);
+    ctx.rotate(-0.52);
+    const glintA = ctx.createLinearGradient(0, -480, 0, 480);
+    glintA.addColorStop(0.0, 'rgba(255,255,255,0.0)');
+    glintA.addColorStop(0.24, 'rgba(224,244,255,0.075)');
+    glintA.addColorStop(0.3, 'rgba(255,255,255,0.015)');
+    glintA.addColorStop(0.68, 'rgba(255,248,225,0.055)');
+    glintA.addColorStop(0.76, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = glintA;
+    ctx.fillRect(-750, -750, 1500, 1500);
+    ctx.restore();
+
+    // 4. Faint Wiper Sweep Arc Trace & Subtle High-Altitude Micro Condensation Beads near outer corners (front panes)
+    if (isFrontPane) {
+      ctx.strokeStyle = 'rgba(226, 242, 255, 0.13)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(512, 1040, 770, Math.PI * 1.16, Math.PI * 1.84);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(226, 242, 255, 0.06)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(512, 1040, 460, Math.PI * 1.18, Math.PI * 1.82);
+      ctx.stroke();
+    }
+
+    // 5. Copper-Gold ITO Electrical Window Heat Busbar Strip & Temperature Sensor Probe inside rubber gasket
+    ctx.strokeStyle = 'rgba(217, 164, 65, 0.58)';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(38, 38, 948, 948);
+
+    ctx.strokeStyle = 'rgba(148, 210, 255, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(48, 48, 928, 928);
+
+    // Heating sensor element in upper corner
+    ctx.strokeStyle = 'rgba(226, 182, 84, 0.65)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(40, 118);
+    ctx.lineTo(106, 118);
+    ctx.lineTo(122, 134);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(217, 164, 65, 0.75)';
+    ctx.beginPath();
+    ctx.arc(124, 136, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 6. Molded Black EPDM Rubber Pressure Gasket Perimeter + Bolted Retainer Clamp Screws!
+    ctx.strokeStyle = 'rgba(15, 21, 30, 0.96)';
+    ctx.lineWidth = 34;
+    ctx.strokeRect(17, 17, 990, 990);
+
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
+    for (let s = 56; s <= 968; s += 76) {
+      for (const [bx, by] of [
+        [s, 16],
+        [s, 1008],
+        [16, s],
+        [1008, s],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(bx, by, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Authentic Aviation Heated Glass Technical Stencil in lower corner
+    ctx.fillStyle = 'rgba(203, 225, 245, 0.48)';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText('PPG AEROSPACE • HEATED 5-PLY LAMINATED • W/H ANTI-ICE ON', 64, 964);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  }
+
+  _createCurvedGlassGeometry(pBL, pBR, pTR, pTL, segsU = 8, segsV = 8, outwardBulge = 0.022) {
+    const positions = [];
+    const uvs = [];
+    const indices = [];
+
+    // Compute approximate outward normal from quad diagonals
+    const diag1 = new THREE.Vector3().subVectors(pTR, pBL);
+    const diag2 = new THREE.Vector3().subVectors(pTL, pBR);
+    const normal = new THREE.Vector3().crossVectors(diag1, diag2).normalize();
+    // Ensure normal points outward (away from cockpit center (0, 1.1, 0))
+    const centerApprox = new THREE.Vector3().add(pBL).add(pBR).add(pTR).add(pTL).multiplyScalar(0.25);
+    const fromCockpit = new THREE.Vector3(centerApprox.x, centerApprox.y - 1.0, centerApprox.z);
+    if (normal.dot(fromCockpit) < 0) normal.negate();
+
+    const rowBottom = new THREE.Vector3();
+    const rowTop = new THREE.Vector3();
+    const pt = new THREE.Vector3();
+
+    for (let iv = 0; iv <= segsV; iv++) {
+      const v = iv / segsV;
+      for (let iu = 0; iu <= segsU; iu++) {
+        const u = iu / segsU;
+        rowBottom.lerpVectors(pBL, pBR, u);
+        rowTop.lerpVectors(pTL, pTR, u);
+        pt.lerpVectors(rowBottom, rowTop, v);
+
+        // Smooth pillowed aerodynamic curvature across laminated pane so HDR sky reflections glide naturally
+        const pillow = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * outwardBulge;
+        pt.addScaledVector(normal, pillow);
+
+        positions.push(pt.x, pt.y, pt.z);
+        uvs.push(u, v);
+      }
+    }
+
+    const stride = segsU + 1;
+    for (let iv = 0; iv < segsV; iv++) {
+      for (let iu = 0; iu < segsU; iu++) {
+        const a = iv * stride + iu;
+        const b = a + 1;
+        const c = (iv + 1) * stride + iu;
+        const d = c + 1;
+        indices.push(a, b, c, b, d, c);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setIndex(indices);
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.computeVertexNormals();
+    return geo;
+  }
+
   _initMaterials() {
     const slateTex = this._createBrushedSlateTexture();
     const leatherTex = this._createLeatherTexture();
@@ -143,6 +302,42 @@ export class PhotorealCockpit {
       color: 0x151920,
       roughness: 0.88,
       metalness: 0.04,
+    });
+
+    this.frontWindshieldGlassMat = new THREE.MeshPhysicalMaterial({
+      map: this._createHeatedWindshieldTexture(true),
+      transparent: true,
+      opacity: 0.96,
+      roughness: 0.035,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 1.9,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    this.sideWindshieldGlassMat = new THREE.MeshPhysicalMaterial({
+      map: this._createHeatedWindshieldTexture(false),
+      transparent: true,
+      opacity: 0.95,
+      roughness: 0.04,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 1.8,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    this.sunVisorAcrylicMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0b2540,
+      transparent: true,
+      opacity: 0.48,
+      roughness: 0.08,
+      clearcoat: 1.0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
     });
   }
 
@@ -201,12 +396,18 @@ export class PhotorealCockpit {
     overheadHousing.add(overheadMesh);
     g.add(overheadHousing);
 
-    // Curved Lower Sidewalls & Window Sills (Port & Starboard)
+    // Curved Lower Sidewalls, Aft Upper Circuit-Breaker Sidewalls & Window Sills (Port & Starboard)
     for (const side of [-1, 1]) {
       const lowerWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.08, 3.5), this.slatePanelMat);
       lowerWall.position.set(side * 1.72, 0.16, 0.12);
       lowerWall.rotation.z = -side * 0.08;
       g.add(lowerWall);
+
+      // Enclosed Aft Upper Sidewall behind side window aftPillar (z = -0.48 .. +1.90)
+      const aftUpperWall = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.12, 2.38), this.slatePanelMat);
+      aftUpperWall.position.set(side * 1.62, 1.22, 0.7);
+      aftUpperWall.rotation.z = side * 0.18;
+      g.add(aftUpperWall);
 
       // Padded leather window sill armrest
       const sill = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.09, 2.2), this.leatherBrowMat);
@@ -214,7 +415,7 @@ export class PhotorealCockpit {
       g.add(sill);
     }
 
-    // Wraparound 6-Panel Airbus A350 Windshield Mullions + Crew Grab Handles + Standby Magnetic Compass
+    // Wraparound 6-Panel Airbus A350 Windshield Mullions + Heated Laminated Glass Panes + Sun Visors!
     const centerPost = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.98, 0.085), this.darkTrimMat);
     centerPost.position.set(0, 1.25, -1.46);
     centerPost.rotation.x = 0.55;
@@ -239,7 +440,7 @@ export class PhotorealCockpit {
     topArchRight.rotation.y = -0.18;
     g.add(topArchLeft, topArchRight);
 
-    // Left & Right Main Front Pillars + Side Window Pillars + Sculpted Crew Grab Handles + Parked Pantograph Wipers
+    // Left & Right Main Front Pillars + Side Window Pillars + Heated Laminated Cockpit Glass Panes!
     for (const side of [-1, 1]) {
       const mainPillar = new THREE.Mesh(new THREE.BoxGeometry(0.082, 1.08, 0.1), this.darkTrimMat);
       mainPillar.position.set(side * 1.02, 1.24, -1.28);
@@ -260,12 +461,69 @@ export class PhotorealCockpit {
       aftPillar.rotation.z = side * 0.18;
       g.add(aftPillar);
 
+      // 1. REAL CURVED 5-PLY LAMINATED HEATED FRONT WINDSHIELD GLASS PANE (Captain & First Officer)
+      const fInBot = new THREE.Vector3(side * 0.028, 0.805, -1.705);
+      const fOutBot = new THREE.Vector3(side * 1.055, 0.79, -1.52);
+      const fOutTop = new THREE.Vector3(side * 0.975, 1.625, -1.055);
+      const fInTop = new THREE.Vector3(side * 0.028, 1.635, -1.215);
+      const frontGlassGeo =
+        side < 0
+          ? this._createCurvedGlassGeometry(fOutBot, fInBot, fInTop, fOutTop, 8, 8, 0.02)
+          : this._createCurvedGlassGeometry(fInBot, fOutBot, fOutTop, fInTop, 8, 8, 0.02);
+      const frontGlassPane = new THREE.Mesh(frontGlassGeo, this.frontWindshieldGlassMat);
+      frontGlassPane.renderOrder = 3;
+      g.add(frontGlassPane);
+
+      // Stowed Translucent Smoked-Acrylic Pull-Down Sun-Visor Strip along upper windshield!
+      const visorBotIn = fInTop.clone().lerp(fInBot, 0.13);
+      const visorBotOut = fOutTop.clone().lerp(fOutBot, 0.13);
+      const visorGeo =
+        side < 0
+          ? this._createCurvedGlassGeometry(visorBotOut, visorBotIn, fInTop, fOutTop, 4, 2, 0.004)
+          : this._createCurvedGlassGeometry(visorBotIn, visorBotOut, fOutTop, fInTop, 4, 2, 0.004);
+      const sunVisor = new THREE.Mesh(visorGeo, this.sunVisorAcrylicMat);
+      sunVisor.position.z += 0.015;
+      sunVisor.renderOrder = 4;
+      g.add(sunVisor);
+
+      // 2. REAL CURVED SLIDING SIDE COCKPIT WINDOW GLASS PANE + AIRBUS SLIDING WINDOW LOCK HANDLE
+      const sFwdBot = new THREE.Vector3(side * 1.065, 0.755, -1.51);
+      const sAftBot = new THREE.Vector3(side * 1.675, 0.74, -0.53);
+      const sAftTop = new THREE.Vector3(side * 1.515, 1.655, -0.53);
+      const sFwdTop = new THREE.Vector3(side * 0.985, 1.625, -1.055);
+      const sideGlassGeo =
+        side < 0
+          ? this._createCurvedGlassGeometry(sAftBot, sFwdBot, sFwdTop, sAftTop, 6, 6, 0.016)
+          : this._createCurvedGlassGeometry(sFwdBot, sAftBot, sAftTop, sFwdTop, 6, 6, 0.016);
+      const sideGlassPane = new THREE.Mesh(sideGlassGeo, this.sideWindshieldGlassMat);
+      sideGlassPane.renderOrder = 3;
+      g.add(sideGlassPane);
+
+      // Airbus Sliding Cockpit Window Mechanical Latch Lever & Red Release Trigger on Window Sill
+      const latchBase = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.09, 0.055), this.bezelMetalMat);
+      latchBase.position.set(side * 1.32, 0.81, -1.04);
+      const latchLever = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.012, 0.11, 12), this.brushedAlumMat);
+      latchLever.position.set(side * 1.3, 0.87, -1.04);
+      latchLever.rotation.z = side * 0.22;
+      const latchRedBtn = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.009, 0.009, 0.012, 10),
+        new THREE.MeshBasicMaterial({ color: 0xef4444 })
+      );
+      latchRedBtn.position.set(side * 1.288, 0.925, -1.04);
+      g.add(latchBase, latchLever, latchRedBtn);
+
+      // Windshield Anti-Fog Defogger Air Nozzle Grille along base of front glass
+      const defogVent = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.012, 0.045), this.bezelMetalMat);
+      defogVent.position.set(side * 0.52, 0.808, -1.56);
+      defogVent.rotation.y = -side * 0.18;
+      g.add(defogVent);
+
       // Parked Exterior Twin-Arm Windshield Wiper Blade peeking cleanly above forward glareshield coaming
       const wiperBlade = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.02, 0.022), this.darkTrimMat);
-      wiperBlade.position.set(side * 0.46, 0.905, -1.52);
+      wiperBlade.position.set(side * 0.46, 0.905, -1.56);
       wiperBlade.rotation.z = -side * 0.065;
       const wiperArm = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.014, 0.018), this.bezelMetalMat);
-      wiperArm.position.set(side * 0.24, 0.875, -1.51);
+      wiperArm.position.set(side * 0.24, 0.875, -1.55);
       wiperArm.rotation.z = side * 0.11;
       g.add(wiperBlade, wiperArm);
     }

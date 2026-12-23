@@ -10,7 +10,7 @@ import { GeoProjection } from './world/GeoProjection.js';
 import { AtmosphereAndSky } from './world/AtmosphereAndSky.js';
 import { SatelliteTerrainEngine, fetchBundledTileDataUri } from './world/SatelliteTerrainEngine.js';
 import { AvionicsDisplays } from './aircraft/AvionicsDisplays.js';
-import { AirbusA350, LIVERIES } from './aircraft/AirbusA350.js';
+import { AirbusA350, LIVERIES, AIRCRAFT_TYPES } from './aircraft/AirbusA350.js';
 import { FlightDynamics } from './flight/FlightDynamics.js';
 import { CameraController, CAMERA_MODES } from './flight/CameraController.js';
 import { FlightAudioEngine } from './audio/FlightAudioEngine.js';
@@ -168,8 +168,9 @@ class SkywalkSimulatorApp {
       camStrip.appendChild(btn);
     });
 
-    // Build World Destination Cards
+    // Build World Destination Cards & Aircraft Fleet Cards
     this._renderDestinationCards();
+    this._renderAircraftSelectors();
 
     // Build Livery Selector Buttons
     const livRow = document.getElementById('livery-buttons-row');
@@ -193,11 +194,14 @@ class SkywalkSimulatorApp {
     document.getElementById('minimap-card').addEventListener('click', () => this.toggleModal('world-modal', true));
     document.getElementById('btn-close-world').addEventListener('click', () => this.toggleModal('world-modal', false));
 
+    document.getElementById('btn-open-aircraft').addEventListener('click', () => this.toggleModal('aircraft-modal', true));
+    document.getElementById('btn-close-aircraft').addEventListener('click', () => this.toggleModal('aircraft-modal', false));
+
     document.getElementById('btn-open-settings').addEventListener('click', () => this.toggleModal('settings-modal', true));
     document.getElementById('btn-close-settings').addEventListener('click', () => this.toggleModal('settings-modal', false));
 
     // Close modals when clicking dark backdrop
-    for (const modalId of ['world-modal', 'settings-modal']) {
+    for (const modalId of ['world-modal', 'aircraft-modal', 'settings-modal']) {
       const el = document.getElementById(modalId);
       el.addEventListener('click', (e) => {
         if (e.target === el) this.toggleModal(modalId, false);
@@ -405,6 +409,68 @@ class SkywalkSimulatorApp {
       });
       grid.appendChild(card);
     }
+  }
+
+  _renderAircraftSelectors() {
+    const grid = document.getElementById('aircraft-cards-grid');
+    const row = document.getElementById('aircraft-buttons-row');
+    if (grid) grid.innerHTML = '';
+    if (row) row.innerHTML = '';
+
+    AIRCRAFT_TYPES.forEach((ac, idx) => {
+      const isCurrent = this.airbus.aircraftTypeIndex === idx;
+
+      if (grid) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.id = `aircraft-card-${ac.id}`;
+        card.className = `dest-card${isCurrent ? ' current' : ''}`;
+        card.innerHTML = `
+          <div>
+            <div class="dest-card-head">
+              <div>
+                <div class="dest-name">✈️ ${ac.name}</div>
+                <div class="dest-region">${ac.category}</div>
+              </div>
+              <span class="dest-badge">${ac.badge}</span>
+            </div>
+            <p class="dest-desc" style="margin-top: 7px">${ac.specs}</p>
+          </div>
+          <div class="dest-meta">巡航最高 ${ac.physics.cruiseMaxKt} KT • ブースト ${ac.physics.boostMaxKt} KT</div>
+        `;
+        card.addEventListener('click', () => {
+          this.selectAircraft(idx);
+          this.toggleModal('aircraft-modal', false);
+        });
+        grid.appendChild(card);
+      }
+
+      if (row) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = `btn-aircraft-${ac.id}`;
+        btn.className = `seg-btn${isCurrent ? ' active' : ''}`;
+        btn.textContent = ac.shortName;
+        btn.addEventListener('click', () => this.selectAircraft(idx));
+        row.appendChild(btn);
+      }
+    });
+  }
+
+  selectAircraft(idxOrId) {
+    const ac = this.airbus.setAircraftType(idxOrId);
+    this.flight.setAircraftPhysicsProfile(ac.physics);
+    this.cameraController.setMode(this.cameraController.modeIndex);
+    this.avionics.update(this.flight.state, this.activeLandmarks, 0.1, true);
+
+    const tagEl = document.getElementById('hud-aircraft-tag');
+    if (tagEl) tagEl.textContent = `${ac.name.toUpperCase()} • 3D EARTH`;
+    const btnLbl = document.getElementById('lbl-active-aircraft');
+    if (btnLbl) btnLbl.textContent = ac.shortName;
+
+    this._renderAircraftSelectors();
+    this.audio.playAirbusChime();
+    this.showToast(`✈️ 機体変更: ${ac.name} (${ac.category})`);
   }
 
   async _handlePlaceSearch() {

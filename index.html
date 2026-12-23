@@ -56,7 +56,7 @@
     <header class="hud-top-row">
       <button id="btn-location-header" class="glass-panel brand-location-btn" type="button" title="世界の絶景スポット・地名検索を開く (M)">
         <div>
-          <div class="aircraft-tag">AIRBUS A350-900 XWB • 3D EARTH</div>
+          <div id="hud-aircraft-tag" class="aircraft-tag">AIRBUS A350-900 XWB • 3D EARTH</div>
           <div class="current-place-title">
             <span>📍</span>
             <span id="hud-place-name">富士山 &amp; 富士五湖</span>
@@ -90,6 +90,9 @@
       <nav class="top-actions" aria-label="Simulator Controls">
         <button id="btn-open-world" class="hud-btn active-sky" type="button" title="世界の絶景ワープ & 地名検索 (M)">
           🌍 <span class="btn-label-desktop">世界スポット</span>
+        </button>
+        <button id="btn-open-aircraft" class="hud-btn" type="button" title="飛行機の種類を切り替える (全5機種)">
+          ✈️ <span id="lbl-active-aircraft" class="btn-label-desktop">機体切替</span>
         </button>
         <button id="btn-toggle-vr" class="hud-btn" type="button" title="WebXR / スマホ二眼VRモード (V)">
           🥽 <span class="btn-label-desktop">VR</span>
@@ -204,11 +207,24 @@
     </div>
   </div>
 
+  <!-- ================= AIRCRAFT FLEET HANGAR SELECTOR MODAL ================= -->
+  <div id="aircraft-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="aircraft-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="aircraft-modal-title" class="modal-title">✈️ 飛行機の種類を選択 (全5機種 • 実寸3Dモデル &amp; 専用飛行特性)</h2>
+        <button id="btn-close-aircraft" class="modal-close-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="aircraft-cards-grid" class="destinations-grid"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= SETTINGS, ENVIRONMENT, GOOGLE MAPS & AIRCRAFT SYSTEMS MODAL ================= -->
   <div id="settings-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="modal-card narrow">
       <div class="modal-header">
-        <h2 id="settings-modal-title" class="modal-title">⚙️ 環境・衛星マップ・Airbus A350 システム設定</h2>
+        <h2 id="settings-modal-title" class="modal-title">⚙️ 環境・衛星マップ・機体システム設定</h2>
         <button id="btn-close-settings" class="modal-close-btn" type="button" aria-label="閉じる">✕</button>
       </div>
       <div class="modal-body">
@@ -258,9 +274,15 @@
           </div>
         </div>
 
-        <!-- Airbus A350 Livery -->
+        <!-- Aircraft Fleet Quick Select -->
         <div class="setting-group">
-          <div class="setting-label-row"><span>🎨 Airbus A350-900 機体塗装 (Livery)</span></div>
+          <div class="setting-label-row"><span>✈️ 機体モデル切替 (Aircraft Type)</span></div>
+          <div id="aircraft-buttons-row" class="segmented-row"></div>
+        </div>
+
+        <!-- Aircraft Livery -->
+        <div class="setting-group">
+          <div class="setting-label-row"><span>🎨 機体カラー塗装 (Livery)</span></div>
           <div id="livery-buttons-row" class="segmented-row"></div>
         </div>
 

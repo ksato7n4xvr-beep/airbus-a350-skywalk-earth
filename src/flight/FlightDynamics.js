@@ -46,6 +46,22 @@ export class FlightDynamics {
     this._smoothedPitchIn = 0;
     this._smoothedRollIn = 0;
     this._smoothedYawIn = 0;
+
+    this.aircraftPhysics = {
+      minKt: 108,
+      cruiseMaxKt: 495,
+      boostMaxKt: 960,
+      rollAgility: 1.15,
+      pitchAgility: 1.0,
+      proMaxMps: 490,
+      proThrust: 9.6,
+    };
+  }
+
+  setAircraftPhysicsProfile(profile) {
+    if (profile) {
+      this.aircraftPhysics = { ...this.aircraftPhysics, ...profile };
+    }
   }
 
   teleportTo({ lat, lon, alt, heading, speedKt = 220, label = '' }) {
@@ -115,75 +131,71 @@ export class FlightDynamics {
     this.state.altitudeAGL = this.position.y - groundH;
 
     let yawRad = -THREE.MathUtils.degToRad(this.state.headingDeg);
+    const phys = this.aircraftPhysics;
 
     if (this.state.skywalkMode) {
-      // ================= SKYWALK AIRBUS NORMAL-LAW FBW MODE =================
-      // Target airspeed from throttle (115 kt leisurely aerial stroll -> 485 kt jet cruise, or 920 kt with Explorer Boost!)
-      const maxCruiseKt = this.state.boostActive ? 920 : 485;
+      // ================= SKYWALK FBW MODE (Adapted to Active Aircraft!) =================
+      const minKt = phys.minKt || 108;
+      const maxCruiseKt = this.state.boostActive ? phys.boostMaxKt : phys.cruiseMaxKt;
       const flapSpeedReduction = this.state.flapsIndex * 14;
-      const targetSpeedKt = Math.max(95, 115 + this.state.throttle * (maxCruiseKt - 115) - flapSpeedReduction);
-      this.state.speedKt = THREE.MathUtils.lerp(this.state.speedKt, targetSpeedKt, Math.min(1, clampedDt * 1.4));
+      const targetSpeedKt = Math.max(minKt - 15, minKt + this.state.throttle * (maxCruiseKt - minKt) - flapSpeedReduction);
+      this.state.speedKt = THREE.MathUtils.lerp(this.state.speedKt, targetSpeedKt, Math.min(1, clampedDt * 1.6));
 
-      // Airbus FBW Roll: proportional bank angle up to +-56 deg with smooth auto-leveling when stick centered
-      const maxBankRad = THREE.MathUtils.degToRad(56);
+      const maxBankRad = THREE.MathUtils.degToRad(phys.rollAgility > 2.0 ? 74 : 58);
       if (Math.abs(this._smoothedRollIn) > 0.03) {
-        this.state.rollRad += this._smoothedRollIn * 1.15 * clampedDt;
+        this.state.rollRad += this._smoothedRollIn * phys.rollAgility * clampedDt;
         this.state.rollRad = THREE.MathUtils.clamp(this.state.rollRad, -maxBankRad, maxBankRad);
       } else {
-        // Gentle wing-leveling assist for effortless aerial sightseeing
         this.state.rollRad = THREE.MathUtils.lerp(this.state.rollRad, 0, Math.min(1, clampedDt * 1.35));
       }
 
-      // Airbus FBW Pitch: smooth climb/descent angle (-22 deg to +26 deg) with neutral altitude hold
-      const maxPitchUp = THREE.MathUtils.degToRad(26);
-      const maxPitchDown = THREE.MathUtils.degToRad(-22);
+      const maxPitchUp = THREE.MathUtils.degToRad(phys.pitchAgility > 1.5 ? 38 : 26);
+      const maxPitchDown = THREE.MathUtils.degToRad(phys.pitchAgility > 1.5 ? -32 : -22);
       if (Math.abs(this._smoothedPitchIn) > 0.03) {
         const targetPitch =
           this._smoothedPitchIn >= 0 ? this._smoothedPitchIn * maxPitchUp : -this._smoothedPitchIn * maxPitchDown;
-        this.state.pitchRad = THREE.MathUtils.lerp(this.state.pitchRad, targetPitch, Math.min(1, clampedDt * 2.4));
+        this.state.pitchRad = THREE.MathUtils.lerp(
+          this.state.pitchRad,
+          targetPitch,
+          Math.min(1, clampedDt * 2.4 * phys.pitchAgility)
+        );
       } else {
-        // Return gently to level cruise attitude (+1.2 deg subtle nose-up trim)
         this.state.pitchRad = THREE.MathUtils.lerp(this.state.pitchRad, 0.018, Math.min(1, clampedDt * 1.8));
       }
 
-      // Soft terrain floor protection in Skywalk mode so users never crash while admiring scenery
       const safeClearance = groundH + 55.0;
       if (this.position.y < safeClearance + 80.0 && this.state.pitchRad < 0.06) {
         const pullUp = THREE.MathUtils.smoothstep(safeClearance + 80.0 - this.position.y, 0, 80.0);
         this.state.pitchRad = Math.max(this.state.pitchRad, pullUp * 0.18);
       }
 
-      // Coordinated Turn Rate: omega = (g * tan(bank)) / V + rudder yaw
       const speedMps = Math.max(45, this.state.speedKt * KT_TO_MPS);
       const turnRateRad = (9.81 * Math.tan(this.state.rollRad)) / Math.max(65, speedMps * 0.82);
-      yawRad -= (turnRateRad + this._smoothedYawIn * 0.35) * clampedDt;
+      yawRad -= (turnRateRad + this._smoothedYawIn * 0.38) * clampedDt;
     } else {
       // ================= PRO FLIGHT SIMULATOR AERODYNAMICS MODE =================
       const flapLiftBonus = this.state.flapsIndex * 0.14;
       const flapDragPenalty = this.state.flapsIndex * 0.022;
       const gearDragPenalty = this.state.gearDown ? 0.038 : 0.0;
 
-      // Pitch & Roll angular rates
-      const controlAuthority = THREE.MathUtils.clamp(this.state.speedKt / 180, 0.35, 1.35);
-      this.state.rollRad += this._smoothedRollIn * 1.45 * controlAuthority * clampedDt;
-      this.state.rollRad = THREE.MathUtils.clamp(this.state.rollRad, -Math.PI * 0.75, Math.PI * 0.75);
+      const controlAuthority = THREE.MathUtils.clamp(this.state.speedKt / 180, 0.35, 1.45);
+      this.state.rollRad += this._smoothedRollIn * 1.3 * phys.rollAgility * controlAuthority * clampedDt;
+      this.state.rollRad = THREE.MathUtils.clamp(this.state.rollRad, -Math.PI * 0.85, Math.PI * 0.85);
 
-      this.state.pitchRad += this._smoothedPitchIn * 0.82 * controlAuthority * clampedDt;
-      // Bank lift loss drops nose slightly unless pilot applies back-stick
+      this.state.pitchRad += this._smoothedPitchIn * 0.82 * phys.pitchAgility * controlAuthority * clampedDt;
       const bankLiftLoss = (1.0 - Math.cos(this.state.rollRad)) * 0.22;
-      const stallThresholdKt = 128 - this.state.flapsIndex * 9;
+      const stallThresholdKt = (phys.minKt + 16) - this.state.flapsIndex * 9;
       const stallDrop = this.state.speedKt < stallThresholdKt ? (stallThresholdKt - this.state.speedKt) * 0.008 : 0;
       this.state.pitchRad -= (bankLiftLoss + stallDrop) * clampedDt;
-      this.state.pitchRad = THREE.MathUtils.clamp(this.state.pitchRad, -0.75, 0.75);
+      this.state.pitchRad = THREE.MathUtils.clamp(this.state.pitchRad, -0.82, 0.82);
 
-      // Speed physics: Thrust - Drag - Gravity * sin(pitch)
-      const maxThrustAccel = this.state.boostActive ? 22.0 : 9.4; // m/s^2
+      const maxThrustAccel = this.state.boostActive ? phys.proThrust * 2.2 : phys.proThrust;
       const speedMps = this.state.speedKt * KT_TO_MPS;
-      const dragDecel = (0.00011 + flapDragPenalty * 0.0012 + gearDragPenalty * 0.0015) * speedMps * speedMps;
+      const dragDecel = (0.000095 + flapDragPenalty * 0.0012 + gearDragPenalty * 0.0015) * speedMps * speedMps;
       const gravityPull = 9.81 * Math.sin(this.state.pitchRad) * (1.0 - flapLiftBonus * 0.15);
       const accelMps2 = this.state.throttle * maxThrustAccel - dragDecel - gravityPull;
 
-      const nextSpeedMps = THREE.MathUtils.clamp(speedMps + accelMps2 * clampedDt, 42, 480);
+      const nextSpeedMps = THREE.MathUtils.clamp(speedMps + accelMps2 * clampedDt, 42, phys.proMaxMps || 490);
       this.state.speedKt = nextSpeedMps * MPS_TO_KT;
 
       const turnRateRad = (9.81 * Math.tan(THREE.MathUtils.clamp(this.state.rollRad, -1.25, 1.25))) / Math.max(55, nextSpeedMps);

@@ -660,11 +660,11 @@ export class SatelliteTerrainEngine {
   _createTileMaterial(texture) {
     const mat = new THREE.MeshStandardMaterial({
       map: texture,
-      roughness: 0.86,
+      roughness: 0.85,
       metalness: 0.04,
     });
 
-    mat.customProgramCacheKey = () => 'skywalk-terrain-pbr-v3';
+    mat.customProgramCacheKey = () => 'skywalk-terrain-pbr-v4';
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.sharedUniforms.uTime;
       shader.uniforms.uSunDir = this.sharedUniforms.uSunDir;
@@ -709,7 +709,35 @@ export class SatelliteTerrainEngine {
              p = fract(p * vec2(123.34, 456.21));
              p += dot(p, p + 45.32);
              return fract(p.x * p.y);
+           }
+
+           float vnoise(vec2 p) {
+             vec2 i = floor(p);
+             vec2 f = fract(p);
+             vec2 u = f * f * (3.0 - 2.0 * f);
+             float a = hash21(i);
+             float b = hash21(i + vec2(1.0, 0.0));
+             float c = hash21(i + vec2(0.0, 1.0));
+             float d = hash21(i + vec2(1.0, 1.0));
+             return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+           }
+
+           float fbm2(vec2 p) {
+             return vnoise(p) * 0.65 + vnoise(p * 2.13 + vec2(17.1, 31.7)) * 0.35;
            }`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+           // Filmic Satellite De-Haze & Natural Chroma Mastering (eliminates washed-out orbital blue haze!)
+           float rawLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+           vec3 dehazed = max(vec3(0.0), (diffuseColor.rgb - vec3(0.018, 0.024, 0.036)) * 1.08);
+           float dehazeLum = dot(dehazed, vec3(0.299, 0.587, 0.114));
+           diffuseColor.rgb = clamp(mix(vec3(dehazeLum), dehazed, 1.24), 0.0, 1.0);
+
+           // Crisp Alpine Snowcap Brilliance above 2,300m (Mt. Fuji, Matterhorn, Everest)
+           float snowMask = smoothstep(2150.0, 2950.0, vElevation) * smoothstep(0.34, 0.62, rawLum) * (1.0 - smoothstep(0.45, 0.78, vSlope));
+           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.0), snowMask * 0.42);`
         )
         .replace(
           '#include <roughnessmap_fragment>',
@@ -718,37 +746,70 @@ export class SatelliteTerrainEngine {
            float lum = dot(satCol, vec3(0.299, 0.587, 0.114));
 
            float isSeaLevel = 1.0 - smoothstep(0.6, 3.2, vElevation);
-           float notConcreteOrSand = 1.0 - smoothstep(0.24, 0.42, satCol.r);
+           float notConcreteOrSand = 1.0 - smoothstep(0.26, 0.44, satCol.r);
            float waterChroma = smoothstep(-0.015, 0.045, max(satCol.b, satCol.g * 0.94) - satCol.r * 1.08);
            float flatMask = 1.0 - smoothstep(0.018, 0.065, vSlope);
-           float lakeMask = flatMask * waterChroma * (1.0 - smoothstep(0.32, 0.52, lum));
+           float lakeMask = flatMask * waterChroma * (1.0 - smoothstep(0.34, 0.54, lum));
            float oceanMask = isSeaLevel * flatMask * max(waterChroma, notConcreteOrSand * 0.85);
            float vWaterMask = clamp(max(oceanMask, lakeMask), 0.0, 1.0);
 
-           roughnessFactor = mix(0.86, 0.11, vWaterMask);`
+           roughnessFactor = mix(clamp(0.88 - vSlope * 0.22, 0.52, 0.92), 0.08, vWaterMask);`
         )
         .replace(
           '#include <dithering_fragment>',
           `vec3 viewVec = normalize(uCameraPos - vWorldPos);
            float distCam = length(uCameraPos - vWorldPos);
+           vec3 sunDirN = normalize(uSunDir);
 
+           // 1. Drifting Volumetric Cumulus Cloud Shadows across Mountains, Forests & Cities!
+           vec2 cloudUv = vWorldPos.xz * 0.00019 + vec2(uTime * 0.0038, uTime * 0.0021);
+           float cloudDapple = smoothstep(0.48, 0.77, fbm2(cloudUv));
+           gl_FragColor.rgb *= mix(1.0, 0.62, cloudDapple * 0.68 * (1.0 - uNightFactor));
+
+           // 2. World-Space Sub-Texel Micro-Relief Crags & Forest Canopy Detail (view-invariant, zero shimmer!)
+           if (vWaterMask < 0.2 && distCam < 22000.0) {
+             float mScale = 0.038;
+             float h0 = vnoise(vWorldPos.xz * mScale);
+             float hx = vnoise((vWorldPos.xz + vec2(4.2, 0.0)) * mScale);
+             float hz = vnoise((vWorldPos.xz + vec2(0.0, 4.2)) * mScale);
+             vec3 microGrad = vec3(h0 - hx, 0.0, h0 - hz) * (0.38 + vSlope * 1.75);
+             float microLit = dot(microGrad, sunDirN);
+             float nearFade = 1.0 - smoothstep(4500.0, 21000.0, distCam);
+             gl_FragColor.rgb *= 1.0 + clamp(microLit, -0.24, 0.28) * nearFade * (1.0 - uNightFactor * 0.8);
+           }
+
+           // 3. Next-Gen PBR Ocean, Turquoise Lagoons, Shoreline Surf Foam & Solar Glitter Path!
            if (vWaterMask > 0.05) {
-             vec2 wp1 = vWorldPos.xz * 0.018 + vec2(uTime * 0.35, -uTime * 0.22);
-             vec2 wp2 = vWorldPos.xz * 0.052 + vec2(-uTime * 0.48, uTime * 0.31);
+             vec2 wp1 = vWorldPos.xz * 0.019 + vec2(uTime * 0.38, -uTime * 0.24);
+             vec2 wp2 = vWorldPos.xz * 0.056 + vec2(-uTime * 0.52, uTime * 0.34);
+             vec2 wp3 = vWorldPos.xz * 0.135 + vec2(uTime * 0.74, uTime * 0.61);
              float w1 = sin(wp1.x) * cos(wp1.y);
-             float w2 = sin(wp2.x + wp2.y) * 0.5;
-             vec3 waveN = normalize(vec3((w1 + w2) * 0.075, 1.0, (w1 - w2) * 0.075));
+             float w2 = sin(wp2.x + wp2.y) * 0.55;
+             float w3 = cos(wp3.x - wp3.y) * 0.28;
+             vec3 waveN = normalize(vec3((w1 + w2 + w3) * 0.072, 1.0, (w1 - w2 + w3) * 0.072));
 
-             vec3 halfV = normalize(uSunDir + viewVec);
-             float spec = pow(max(dot(waveN, halfV), 0.0), 180.0);
-             float broadSpec = pow(max(dot(waveN, halfV), 0.0), 28.0);
-             float fresnel = pow(1.0 - max(dot(waveN, viewVec), 0.0), 4.0);
+             // Deep sapphire ocean + coastal turquoise reef richness
+             float shallowCoast = (1.0 - smoothstep(0.05, 2.2, vElevation)) * isSeaLevel;
+             vec3 deepSeaTint = mix(gl_FragColor.rgb, gl_FragColor.rgb * vec3(0.76, 0.96, 1.16) + vec3(0.0, 0.025, 0.055), 0.45 * (1.0 - uNightFactor));
+             vec3 reefTint = deepSeaTint + vec3(0.0, 0.075, 0.085) * shallowCoast * (1.0 - uNightFactor);
+             gl_FragColor.rgb = mix(gl_FragColor.rgb, reefTint, vWaterMask);
 
-             vec3 glint = uSunColor * (spec * 1.85 + broadSpec * 0.22) * (1.0 - uNightFactor * 0.82);
-             gl_FragColor.rgb = mix(gl_FragColor.rgb, uHorizonColor * 0.72, fresnel * 0.38 * vWaterMask);
+             // Subtle animated shoreline whitecap surf foam where elevation meets land (0.2m .. 1.45m)
+             float shoreBand = smoothstep(0.15, 0.65, vElevation) * (1.0 - smoothstep(0.65, 1.55, vElevation));
+             float surfWave = smoothstep(0.35, 0.88, sin(vElevation * 8.0 - uTime * 2.1 + vnoise(vWorldPos.xz * 0.05) * 3.0));
+             gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.92, 0.96, 1.0) * (1.0 - uNightFactor * 0.75), shoreBand * surfWave * vWaterMask * 0.55);
+
+             vec3 halfV = normalize(sunDirN + viewVec);
+             float spec = pow(max(dot(waveN, halfV), 0.0), 240.0);
+             float midSpec = pow(max(dot(waveN, halfV), 0.0), 42.0);
+             float fresnel = pow(1.0 - max(dot(waveN, viewVec), 0.0), 4.2);
+
+             vec3 glint = uSunColor * (spec * 2.35 + midSpec * 0.28) * (1.0 - uNightFactor * 0.84) * (1.0 - cloudDapple * 0.55);
+             gl_FragColor.rgb = mix(gl_FragColor.rgb, uHorizonColor * 0.78, fresnel * 0.44 * vWaterMask);
              gl_FragColor.rgb += glint * vWaterMask;
            }
 
+           // 4. Night Metropolitan Highway & City Block Illumination
            if (uNightFactor > 0.02 && vWaterMask < 0.25 && vSlope < 0.14 && vElevation < 2600.0) {
              float urbanCandidate = smoothstep(0.06, 0.34, lum) * (1.0 - smoothstep(0.58, 0.82, lum));
              float notDenseForest = smoothstep(0.0, 0.08, satCol.r - satCol.g * 0.82);
@@ -757,15 +818,16 @@ export class SatelliteTerrainEngine {
              float fineSpark = hash21(floor(vWorldPos.xz * 0.085));
              float streetGrid = step(0.84, fract(vWorldPos.x * 0.0085)) + step(0.84, fract(vWorldPos.z * 0.0085));
              float lightIntensity = urbanCandidate * (0.35 + 0.65 * notDenseForest) *
-               (smoothstep(0.52, 0.96, citySpark) * 0.8 + min(1.0, streetGrid) * fineSpark * 0.45);
+               (smoothstep(0.5, 0.96, citySpark) * 0.85 + min(1.0, streetGrid) * fineSpark * 0.48);
              vec3 sodiumGold = vec3(1.0, 0.72, 0.34);
              vec3 coolLed = vec3(0.75, 0.88, 1.0);
-             vec3 cityCol = mix(sodiumGold, coolLed, step(0.76, fineSpark));
-             gl_FragColor.rgb += cityCol * lightIntensity * uNightFactor * 1.35;
+             vec3 cityCol = mix(sodiumGold, coolLed, step(0.74, fineSpark));
+             gl_FragColor.rgb += cityCol * lightIntensity * uNightFactor * 1.45;
            }
 
-           float hazeDist = max(0.0, distCam - 2200.0);
-           float hazeAmount = 1.0 - exp(-hazeDist * 0.000024);
+           // 5. Physical Rayleigh Aerial Perspective Horizon Blend
+           float hazeDist = max(0.0, distCam - 2400.0);
+           float hazeAmount = 1.0 - exp(-hazeDist * 0.000022);
            gl_FragColor.rgb = mix(gl_FragColor.rgb, uHorizonColor, clamp(hazeAmount, 0.0, 0.96));
 
            #include <dithering_fragment>`

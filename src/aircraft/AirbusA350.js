@@ -1,6 +1,15 @@
 import * as THREE from 'three';
 import { PhotorealCockpit } from './PhotorealCockpit.js';
 import { PhotorealCabin } from './PhotorealCabin.js';
+import {
+  AIRCRAFT_TYPES,
+  buildA380Superjumbo,
+  buildA321neoXlr,
+  buildConcordeSupersonic,
+  buildF35StealthJet,
+} from './ExtraAircraftBuilders.js';
+
+export { AIRCRAFT_TYPES };
 
 // Museum-Grade 1:1 Scale Airbus A350-900 XWB (Length 66.8m, Wingspan 64.75m, Height 17.05m)
 // Includes:
@@ -68,6 +77,10 @@ export class AirbusA350 {
     this.root = new THREE.Group();
 
     this.liveryIndex = 0;
+    this.aircraftTypeIndex = 0;
+    this.aircraftType = AIRCRAFT_TYPES[0];
+    this._activeCameraMode = 'chase';
+
     this.exteriorFuselageGroup = new THREE.Group();
     this.wingsAndTailGroup = new THREE.Group();
 
@@ -85,6 +98,7 @@ export class AirbusA350 {
     this.cabinInteriorGroup.visible = false;
 
     this.fanRotors = [];
+    this.afterburnerPlumes = [];
     this.leftWingJoints = [];
     this.rightWingJoints = [];
     this.ailerons = { left: null, right: null };
@@ -98,13 +112,46 @@ export class AirbusA350 {
     this._nightMode = 0;
 
     this._initSharedMaterials();
-    this._buildExteriorFuselage();
-    this._buildSweptWingsAndEngines();
-    this._buildEmpennage();
-    this._buildLandingGear();
-    this._buildExteriorLightsAndTrails();
+    this._initReusableLightsAndTrails();
+    this.setAircraftType(0);
+  }
 
-    this.setLivery(0);
+  _createAviationPanelBumpTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Fine aerospace aluminum/carbon panel seam grooves & flush rivet rows
+    ctx.strokeStyle = '#5e5e5e';
+    ctx.lineWidth = 1.5;
+    for (let x = 64; x < 512; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 512);
+      ctx.stroke();
+    }
+    for (let y = 64; y < 512; y += 64) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(512, y);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = '#969696';
+    for (let y = 8; y < 512; y += 16) {
+      for (let x = 66; x < 512; x += 64) {
+        ctx.fillRect(x, y, 1.5, 1.5);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(6, 6);
+    return tex;
   }
 
   _createWingAviationTexture() {
@@ -113,19 +160,17 @@ export class AirbusA350 {
     canvas.height = 1024;
     const ctx = canvas.getContext('2d');
 
-    // Airbus Boeing/Airbus composite light gull-grey wing upper coat
     ctx.fillStyle = '#e9eef4';
     ctx.fillRect(0, 0, 1024, 1024);
 
     // Polished metallic heated anti-ice leading-edge slat band (v = 0..0.14 -> y = 880..1024 in UV)
     const slatGrad = ctx.createLinearGradient(0, 880, 0, 1024);
     slatGrad.addColorStop(0, '#bfc9d6');
-    slatGrad.addColorStop(0.5, '#dde5ef');
-    slatGrad.addColorStop(1, '#9aa6b5');
+    slatGrad.addColorStop(0.5, '#eaf1f8');
+    slatGrad.addColorStop(1, '#94a3b8');
     ctx.fillStyle = slatGrad;
     ctx.fillRect(0, 885, 1024, 139);
 
-    // Chordwise rib & spanwise spar structural panel seams
     ctx.strokeStyle = 'rgba(100, 116, 136, 0.36)';
     ctx.lineWidth = 2;
     for (let x = 128; x < 1024; x += 128) {
@@ -141,7 +186,6 @@ export class AirbusA350 {
       ctx.stroke();
     }
 
-    // 5 Articulated Spoiler / Speedbrake Panel Outlines + Red/Black "NO STEP" Walkway Markings!
     for (let sp = 0; sp < 5; sp++) {
       const sx = 96 + sp * 176;
       ctx.fillStyle = '#dfe5ee';
@@ -150,7 +194,6 @@ export class AirbusA350 {
       ctx.lineWidth = 2.5;
       ctx.strokeRect(sx, 235, 152, 170);
 
-      // Red dashed warning corner & "NO STEP" aviation stencil visible out the passenger cabin window!
       ctx.strokeStyle = 'rgba(200, 38, 38, 0.65)';
       ctx.lineWidth = 2;
       ctx.strokeRect(sx + 10, 245, 132, 150);
@@ -160,7 +203,6 @@ export class AirbusA350 {
       ctx.fillText('NO STEP', sx + 36, 326);
     }
 
-    // Wing walk dark-grey non-slip boundary line
     ctx.strokeStyle = 'rgba(30, 41, 59, 0.55)';
     ctx.lineWidth = 4;
     ctx.strokeRect(48, 430, 928, 435);
@@ -172,48 +214,66 @@ export class AirbusA350 {
   }
 
   _initSharedMaterials() {
+    const bumpTex = this._createAviationPanelBumpTexture();
+
     this.fuselageMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      metalness: 0.12,
-      roughness: 0.22,
-      clearcoat: 0.78,
-      clearcoatRoughness: 0.14,
+      bumpMap: bumpTex,
+      bumpScale: 0.012,
+      metalness: 0.16,
+      roughness: 0.17,
+      clearcoat: 0.94,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.48,
     });
 
     this.wingCompositeMat = new THREE.MeshPhysicalMaterial({
       map: this._createWingAviationTexture(),
+      bumpMap: bumpTex,
+      bumpScale: 0.016,
       color: 0xffffff,
-      metalness: 0.18,
-      roughness: 0.27,
-      clearcoat: 0.58,
-      clearcoatRoughness: 0.18,
+      metalness: 0.22,
+      roughness: 0.22,
+      clearcoat: 0.82,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.45,
     });
 
     this.tailMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      metalness: 0.15,
-      roughness: 0.22,
-      clearcoat: 0.72,
-      clearcoatRoughness: 0.16,
+      bumpMap: bumpTex,
+      bumpScale: 0.012,
+      metalness: 0.18,
+      roughness: 0.18,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.1,
+      envMapIntensity: 1.45,
     });
 
     this.engineCowlingMat = new THREE.MeshPhysicalMaterial({
       color: 0xf1f5f9,
-      metalness: 0.18,
-      roughness: 0.22,
-      clearcoat: 0.75,
+      bumpMap: bumpTex,
+      bumpScale: 0.014,
+      metalness: 0.24,
+      roughness: 0.18,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.55,
     });
 
-    this.chromeMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      metalness: 0.94,
-      roughness: 0.12,
+    this.chromeMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf1f5f9,
+      metalness: 0.98,
+      roughness: 0.06,
+      clearcoat: 1.0,
+      envMapIntensity: 2.1,
     });
 
     this.titaniumDarkMat = new THREE.MeshStandardMaterial({
       color: 0x28313d,
-      metalness: 0.78,
-      roughness: 0.34,
+      metalness: 0.82,
+      roughness: 0.28,
+      envMapIntensity: 1.4,
     });
 
     this.tireRubberMat = new THREE.MeshStandardMaterial({
@@ -224,9 +284,10 @@ export class AirbusA350 {
 
     this.glassExteriorMat = new THREE.MeshPhysicalMaterial({
       color: 0x09111d,
-      metalness: 0.2,
-      roughness: 0.06,
+      metalness: 0.25,
+      roughness: 0.04,
       clearcoat: 1.0,
+      envMapIntensity: 2.0,
     });
   }
 
@@ -235,9 +296,8 @@ export class AirbusA350 {
     canvas.width = 2048;
     canvas.height = 1024;
     const ctx = canvas.getContext('2d');
+    const typeId = this.aircraftType?.id || 'a350';
 
-    // UV layout: U = circumferential angle around fuselage (0 = bottom belly, 0.25 = right side, 0.5 = top crown, 0.75 = left side, 1.0 = bottom)
-    // V = axial station from Nose (v = 0.0) to Tailcone tip (v = 1.0)
     ctx.fillStyle = livery.primary;
     ctx.fillRect(0, 0, 2048, 1024);
 
@@ -247,11 +307,12 @@ export class AirbusA350 {
     ctx.fillRect(2048 - 260, 390, 260, 300);
 
     // Nose radome dielectric cap seam line
+    const radomeY = typeId === 'concorde' ? 145 : 44;
     ctx.strokeStyle = 'rgba(100, 116, 139, 0.45)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(0, 44);
-    ctx.lineTo(2048, 44);
+    ctx.moveTo(0, radomeY);
+    ctx.lineTo(2048, radomeY);
     ctx.stroke();
 
     // Sweeping Airbus Cheatline / Belly Ribbon
@@ -263,63 +324,81 @@ export class AirbusA350 {
     ctx.fillRect(210, 140, 22, 780);
     ctx.fillRect(2048 - 232, 140, 22, 780);
 
-    // ICONIC AIRBUS A350 "ZORRO MASK" COCKPIT WINDSHIELD (centered at top/front u = 0.5 -> x = 1024, v = 0.048..0.095 -> y = 49..97)
+    // COCKPIT WINDSHIELD MASK (Zorro mask on A350/A321neo, lower-forehead deck on A380, supersonic visor on Concorde)
     ctx.save();
-    ctx.fillStyle = '#0b1018';
-    ctx.beginPath();
-    ctx.ellipse(1024, 74, 345, 25, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const maskY = typeId === 'concorde' ? 186 : typeId === 'a380' ? 92 : 74;
+    const maskRx = typeId === 'concorde' ? 235 : 345;
+    if (typeId === 'a350' || typeId === 'a321neo') {
+      ctx.fillStyle = '#0b1018';
+      ctx.beginPath();
+      ctx.ellipse(1024, maskY, maskRx, 25, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // Glint & 6-panel cockpit window frames inside Zorro mask
-    const winGrad = ctx.createLinearGradient(760, 56, 1288, 92);
+    const winGrad = ctx.createLinearGradient(760, maskY - 18, 1288, maskY + 18);
     winGrad.addColorStop(0, '#0f1c2e');
-    winGrad.addColorStop(0.5, '#1e3a5f');
+    winGrad.addColorStop(0.5, '#2b5485');
     winGrad.addColorStop(1, '#0f1c2e');
     ctx.fillStyle = winGrad;
-    const panelWidths = [76, 86, 82, 82, 86, 76];
-    let px = 1024 - 258;
+    const panelWidths = [72, 82, 78, 78, 82, 72];
+    let px = 1024 - 246;
     for (let i = 0; i < 6; i++) {
-      ctx.fillRect(px, 60, panelWidths[i], 26);
+      ctx.fillRect(px, maskY - 13, panelWidths[i], 25);
       ctx.strokeStyle = '#111827';
-      ctx.lineWidth = 5;
-      ctx.strokeRect(px, 60, panelWidths[i], 26);
+      ctx.lineWidth = 4.5;
+      ctx.strokeRect(px, maskY - 13, panelWidths[i], 25);
       px += panelWidths[i] + 6;
     }
     ctx.restore();
 
-    // Airline Brand Title & Registration on Both Starboard (x ~ 512) and Port (x ~ 1536) Sides
+    const brandTitle = livery.brand.replace('A350-900', this.aircraftType.shortName).replace('A350', this.aircraftType.tailCode);
+
     const drawSideDetails = (centerX, flipText) => {
-      // Passenger Cabin Windows (44 windows from v=0.16 to v=0.81)
-      for (let w = 0; w < 44; w++) {
-        // Skip door gaps
-        if (w === 0 || w === 13 || w === 28 || w === 43) continue;
-        const vy = 165 + w * 15.2;
-        ctx.fillStyle = nightGlow ? '#ffe4a0' : '#182638';
-        ctx.beginPath();
-        ctx.roundRect(centerX - 7, vy, 14, 9, 4);
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
+      const isDoubleDeck = typeId === 'a380';
+      const winCount = typeId === 'a321neo' ? 34 : typeId === 'concorde' ? 28 : 44;
+      const startY = typeId === 'concorde' ? 245 : 165;
+      const stepY = typeId === 'concorde' ? 17.5 : typeId === 'a321neo' ? 18.5 : 15.2;
+
+      const drawWindowRow = (xOffset, count) => {
+        for (let w = 0; w < count; w++) {
+          if (w === 0 || w === 13 || w === 28 || w === count - 1) continue;
+          const vy = startY + w * stepY;
+          ctx.fillStyle = nightGlow ? '#ffe4a0' : '#182638';
+          ctx.beginPath();
+          ctx.roundRect(centerX + xOffset - 7, vy, 14, 9, 4);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+      };
+
+      if (isDoubleDeck) {
+        // Full-Length Double-Deck Airbus A380 Main Deck + Upper Deck Window Rows!
+        const upDir = centerX < 1024 ? 1 : -1;
+        drawWindowRow(-upDir * 36, 44); // Main Deck
+        drawWindowRow(upDir * 56, 39); // Upper Deck
+      } else {
+        drawWindowRow(0, winCount);
       }
 
-      // 4 Passenger Entry Doors per side
-      for (const doorY of [146, 362, 590, 834]) {
+      for (const doorY of [152, 366, 594, 826]) {
         ctx.strokeStyle = '#64748b';
         ctx.lineWidth = 2.5;
         ctx.strokeRect(centerX - 18, doorY, 36, 18);
-        ctx.fillStyle = '#cbd5e1';
-        ctx.fillRect(centerX - 5, doorY + 4, 10, 4);
+        if (isDoubleDeck) {
+          const upDir = centerX < 1024 ? 1 : -1;
+          ctx.strokeRect(centerX + upDir * 56 - 16, doorY + 28, 32, 16);
+        }
       }
 
-      // Brand title mapped cleanly along upper fuselage crown above windows
       ctx.save();
-      const crownOffset = centerX < 1024 ? centerX + 74 : centerX - 74;
-      ctx.translate(crownOffset, 310);
+      const crownOffset = centerX < 1024 ? centerX + (isDoubleDeck ? 116 : 74) : centerX - (isDoubleDeck ? 116 : 74);
+      ctx.translate(crownOffset, 320);
       ctx.rotate(flipText ? -Math.PI / 2 : Math.PI / 2);
       ctx.fillStyle = livery.accent1;
-      ctx.font = 'bold 36px sans-serif';
-      ctx.fillText(livery.brand, -140, 0);
+      ctx.font = 'bold 34px sans-serif';
+      ctx.fillText(brandTitle, -140, 0);
 
       ctx.fillStyle = livery.accent2;
       ctx.font = 'bold 24px monospace';
@@ -327,8 +406,8 @@ export class AirbusA350 {
       ctx.restore();
     };
 
-    drawSideDetails(512, false); // Starboard (+X)
-    drawSideDetails(1536, true); // Port (-X)
+    drawSideDetails(512, false);
+    drawSideDetails(1536, true);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -345,7 +424,6 @@ export class AirbusA350 {
     ctx.fillStyle = livery.tailBg;
     ctx.fillRect(0, 0, 512, 512);
 
-    // Dynamic swept Airbus A350 geometric accent ribbons
     ctx.fillStyle = livery.tailStripe;
     ctx.beginPath();
     ctx.moveTo(0, 420);
@@ -367,14 +445,94 @@ export class AirbusA350 {
     ctx.globalAlpha = 1.0;
 
     ctx.fillStyle = livery.tailBg === '#ffffff' ? livery.accent1 : '#ffffff';
-    ctx.font = 'bold 58px sans-serif';
-    ctx.fillText('A350', 150, 240);
-    ctx.font = 'bold 26px monospace';
-    ctx.fillText('XWB', 215, 278);
+    ctx.font = 'bold 56px sans-serif';
+    ctx.fillText(this.aircraftType?.tailCode || 'A350', 140, 240);
+    ctx.font = 'bold 25px monospace';
+    ctx.fillText(this.aircraftType?.tailSub || 'XWB', 200, 278);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
+  }
+
+  _disposeGroupGeometries(grp) {
+    grp.traverse((child) => {
+      if (child.isMesh && child.geometry) {
+        child.geometry.dispose();
+      }
+    });
+    while (grp.children.length > 0) {
+      grp.remove(grp.children[0]);
+    }
+  }
+
+  setAircraftType(typeIdOrIndex) {
+    let idx =
+      typeof typeIdOrIndex === 'number'
+        ? ((typeIdOrIndex % AIRCRAFT_TYPES.length) + AIRCRAFT_TYPES.length) % AIRCRAFT_TYPES.length
+        : AIRCRAFT_TYPES.findIndex((a) => a.id === typeIdOrIndex);
+    if (idx < 0) idx = 0;
+
+    this.aircraftTypeIndex = idx;
+    this.aircraftType = AIRCRAFT_TYPES[idx];
+
+    // Detach reusable exterior light sprites before clearing airframe groups
+    for (const sp of [this.portNavLight, this.stbdNavLight, this.strobeLeft, this.strobeRight, this.strobeTail, this.beaconTop, this.beaconBottom]) {
+      if (sp?.parent) sp.parent.remove(sp);
+    }
+
+    this._disposeGroupGeometries(this.exteriorFuselageGroup);
+    this._disposeGroupGeometries(this.wingsAndTailGroup);
+
+    this.fanRotors = [];
+    this.afterburnerPlumes = [];
+    this.leftWingJoints = [];
+    this.rightWingJoints = [];
+    this.ailerons = { left: null, right: null };
+    this.flaps = [];
+    this.rudder = null;
+    this.elevators = [];
+    this.gearGroups = [];
+
+    this.beaconTopPosition = new THREE.Vector3(0, 3.25, -3.5);
+    this.beaconBottomPosition = new THREE.Vector3(0, -3.32, -2.0);
+    this.strobeTailPosition = new THREE.Vector3(0, 1.32, 33.8);
+
+    const id = this.aircraftType.id;
+    if (id === 'a380') {
+      buildA380Superjumbo(this);
+    } else if (id === 'a321neo') {
+      buildA321neoXlr(this);
+    } else if (id === 'concorde') {
+      buildConcordeSupersonic(this);
+    } else if (id === 'f35s') {
+      buildF35StealthJet(this);
+    } else {
+      this._buildExteriorFuselage();
+      this._buildSweptWingsAndEngines();
+      this._buildEmpennage();
+      this._buildLandingGear();
+    }
+
+    // Re-attach exterior navigation, strobe & beacon lights to new wingtips & fuselage
+    if (this.leftWingtipAnchor && this.rightWingtipAnchor) {
+      this.leftWingtipAnchor.add(this.portNavLight, this.strobeLeft);
+      this.rightWingtipAnchor.add(this.stbdNavLight, this.strobeRight);
+    }
+    this.strobeTail.position.copy(this.strobeTailPosition);
+    this.beaconTop.position.copy(this.beaconTopPosition);
+    this.beaconBottom.position.copy(this.beaconBottomPosition);
+    this.wingsAndTailGroup.add(this.strobeTail, this.beaconTop, this.beaconBottom);
+
+    // Position 3D Flight Deck at the active aircraft's exact cockpit station
+    const cgPos = this.aircraftType.cameras.cockpitGroupPos;
+    this.cockpitInteriorGroup.position.set(cgPos[0], cgPos[1], cgPos[2]);
+
+    this._applyGearPose(this.gearProgress);
+    this.setLivery(this.liveryIndex);
+    this.configureForCameraMode(this._activeCameraMode);
+    this.clearTrails();
+    return this.aircraftType;
   }
 
   setLivery(index) {
@@ -789,122 +947,164 @@ export class AirbusA350 {
     this.wingsAndTailGroup.add(this.leftWing);
   }
 
-  _buildEmpennage() {
-    // Swept Airbus A350 Vertical Stabilizer (Tailfin reaching ~17.05m total aircraft height)
+  _remapPlanarUvs(geo) {
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    const dx = Math.max(0.001, bb.max.x - bb.min.x);
+    const dy = Math.max(0.001, bb.max.y - bb.min.y);
+    for (let i = 0; i < pos.count; i++) {
+      uv.setXY(i, (pos.getX(i) - bb.min.x) / dx, (pos.getY(i) - bb.min.y) / dy);
+    }
+  }
+
+  _buildStandardEmpennage({
+    finScale = 1.0,
+    finZ = 18.8,
+    finY = 2.05,
+    hStabSpan = 9.2,
+    hStabZ = 25.4,
+    hStabY = 1.25,
+  } = {}) {
     const finShape = new THREE.Shape();
     finShape.moveTo(0, 0);
-    finShape.lineTo(10.8, 0);
-    finShape.lineTo(14.2, 11.4);
-    finShape.quadraticCurveTo(14.0, 11.95, 13.1, 12.0);
-    finShape.lineTo(9.4, 12.0);
-    finShape.quadraticCurveTo(4.8, 6.2, 0, 0);
+    finShape.lineTo(10.8 * finScale, 0);
+    finShape.lineTo(14.2 * finScale, 11.4 * finScale);
+    finShape.quadraticCurveTo(14.0 * finScale, 11.95 * finScale, 13.1 * finScale, 12.0 * finScale);
+    finShape.lineTo(9.4 * finScale, 12.0 * finScale);
+    finShape.quadraticCurveTo(4.8 * finScale, 6.2 * finScale, 0, 0);
 
-    const extrudeSettings = {
+    const finGeo = new THREE.ExtrudeGeometry(finShape, {
       steps: 1,
-      depth: 0.46,
+      depth: 0.44 * finScale,
       bevelEnabled: true,
-      bevelThickness: 0.16,
-      bevelSize: 0.18,
+      bevelThickness: 0.14 * finScale,
+      bevelSize: 0.16 * finScale,
       bevelSegments: 4,
-    };
-    const finGeo = new THREE.ExtrudeGeometry(finShape, extrudeSettings);
-    finGeo.translate(0, 0, -0.23);
-    // Remap UVs 0..1 across fin bounding box so tail livery displays cleanly on both sides
-    finGeo.computeBoundingBox();
-    const bb = finGeo.boundingBox;
-    const pos = finGeo.attributes.position;
-    const uv = finGeo.attributes.uv;
-    for (let i = 0; i < pos.count; i++) {
-      const u = (pos.getX(i) - bb.min.x) / (bb.max.x - bb.min.x);
-      const v = (pos.getY(i) - bb.min.y) / (bb.max.y - bb.min.y);
-      uv.setXY(i, u, v);
-    }
+    });
+    finGeo.translate(0, 0, -0.22 * finScale);
+    this._remapPlanarUvs(finGeo);
 
     const finMesh = new THREE.Mesh(finGeo, this.tailMat);
     finMesh.rotation.y = -Math.PI / 2;
-    finMesh.position.set(0, 2.05, 18.8);
+    finMesh.position.set(0, finY, finZ);
     finMesh.castShadow = true;
     finMesh.receiveShadow = true;
     this.wingsAndTailGroup.add(finMesh);
 
-    // Articulated Rudder
     this.rudder = new THREE.Group();
-    this.rudder.position.set(0, 2.6, 29.6);
-    const rudderMesh = new THREE.Mesh(new THREE.BoxGeometry(0.32, 9.6, 2.4), this.tailMat);
-    rudderMesh.position.set(0, 4.7, 1.2);
+    this.rudder.position.set(0, finY + 0.55 * finScale, finZ + 10.8 * finScale);
+    const rudderMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.3 * finScale, 9.6 * finScale, 2.4 * finScale),
+      this.tailMat
+    );
+    rudderMesh.position.set(0, 4.7 * finScale, 1.2 * finScale);
     rudderMesh.rotation.x = 0.25;
     this.rudder.add(rudderMesh);
     this.wingsAndTailGroup.add(this.rudder);
 
-    // Swept Horizontal Stabilizers + Elevators (Span 19.4m)
     for (const side of [-1, 1]) {
-      const hStabGeo = this._createAirfoilExtrudeSection(4.6, 1.75, side * 9.2, 4.6, 0.72, 0.095);
+      const sScale = hStabSpan / 9.2;
+      const hStabGeo = this._createAirfoilExtrudeSection(
+        4.6 * sScale,
+        1.75 * sScale,
+        side * hStabSpan,
+        4.6 * sScale,
+        0.72 * sScale,
+        0.095
+      );
       if (side < 0) this._flipWinding(hStabGeo);
       const hStab = new THREE.Mesh(hStabGeo, this.wingCompositeMat);
-      hStab.position.set(side * 1.15, 1.25, 25.4);
+      hStab.position.set(side * 1.15 * Math.min(1.2, sScale), hStabY, hStabZ);
       hStab.castShadow = true;
       this.wingsAndTailGroup.add(hStab);
 
       const elevPivot = new THREE.Group();
-      elevPivot.position.set(side * 5.2, 1.62, 28.9);
+      elevPivot.position.set(side * 5.2 * sScale, hStabY + 0.36 * sScale, hStabZ + 3.5 * sScale);
       elevPivot.rotation.y = -side * 0.44;
-      const elevMesh = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.12, 0.92), this.wingCompositeMat);
-      elevMesh.position.z = 0.46;
+      const elevMesh = new THREE.Mesh(new THREE.BoxGeometry(7.2 * sScale, 0.12, 0.92 * sScale), this.wingCompositeMat);
+      elevMesh.position.z = 0.46 * sScale;
       elevPivot.add(elevMesh);
       this.wingsAndTailGroup.add(elevPivot);
       this.elevators.push(elevPivot);
     }
   }
 
-  _buildLandingGear() {
-    // Nose Gear (Twin-wheel steerable strut at z = -25.6m)
-    const noseGear = new THREE.Group();
-    noseGear.position.set(0, -2.55, -25.6);
+  _buildEmpennage() {
+    this._buildStandardEmpennage();
+  }
 
-    const nStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.14, 2.45, 14), this.chromeMat);
-    nStrut.position.y = -1.15;
+  _buildStandardLandingGear({ noseZ = -25.6, mainX = 4.85, mainZ = 1.15, bogieRows = 2, gearScale = 1.0 } = {}) {
+    const noseGear = new THREE.Group();
+    noseGear.position.set(0, -2.55 * gearScale, noseZ);
+
+    const nStrut = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16 * gearScale, 0.14 * gearScale, 2.45 * gearScale, 14),
+      this.chromeMat
+    );
+    nStrut.position.y = -1.15 * gearScale;
     noseGear.add(nStrut);
 
-    for (const wx of [-0.32, 0.32]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.52, 0.52, 0.28, 20), this.tireRubberMat);
+    for (const wx of [-0.32 * gearScale, 0.32 * gearScale]) {
+      const wheel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.52 * gearScale, 0.52 * gearScale, 0.28 * gearScale, 20),
+        this.tireRubberMat
+      );
       wheel.rotation.z = Math.PI / 2;
-      wheel.position.set(wx, -2.35, 0);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.3, 14), this.chromeMat);
+      wheel.position.set(wx, -2.35 * gearScale, 0);
+      const hub = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24 * gearScale, 0.24 * gearScale, 0.3 * gearScale, 14),
+        this.chromeMat
+      );
       hub.rotation.z = Math.PI / 2;
       hub.position.copy(wheel.position);
       noseGear.add(wheel, hub);
     }
 
-    // Bright LED Nose Taxi/Landing Light unit
     this.noseLandingLamp = new THREE.Mesh(
-      new THREE.BoxGeometry(0.44, 0.22, 0.18),
+      new THREE.BoxGeometry(0.44 * gearScale, 0.22 * gearScale, 0.18 * gearScale),
       new THREE.MeshBasicMaterial({ color: 0xfff8e7 })
     );
-    this.noseLandingLamp.position.set(0, -0.85, -0.2);
+    this.noseLandingLamp.position.set(0, -0.85 * gearScale, -0.2 * gearScale);
     noseGear.add(this.noseLandingLamp);
 
     this.wingsAndTailGroup.add(noseGear);
     this.gearGroups.push({ group: noseGear, foldAxis: 'x', dir: -1 });
 
-    // Twin 4-Wheel Bogie Main Landing Gears (x = +-4.85m, z = +1.15m)
+    const zRows = bogieRows === 3 ? [-1.35, 0, 1.35] : bogieRows === 1 ? [0] : [-0.78, 0.78];
     for (const side of [-1, 1]) {
       const mainGear = new THREE.Group();
-      mainGear.position.set(side * 4.85, -1.62, 1.15);
+      mainGear.position.set(side * mainX, -1.62 * gearScale, mainZ);
 
-      const mStrut = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.2, 3.35, 16), this.chromeMat);
-      mStrut.position.y = -1.65;
+      const mStrut = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.23 * gearScale, 0.2 * gearScale, 3.35 * gearScale, 16),
+        this.chromeMat
+      );
+      mStrut.position.y = -1.65 * gearScale;
       mainGear.add(mStrut);
 
-      const bogieBeam = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 2.1), this.titaniumDarkMat);
-      bogieBeam.position.y = -3.25;
-      mainGear.add(bogieBeam);
+      if (bogieRows > 1) {
+        const bogieBeam = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32 * gearScale, 0.28 * gearScale, (bogieRows === 3 ? 3.2 : 2.1) * gearScale),
+          this.titaniumDarkMat
+        );
+        bogieBeam.position.y = -3.25 * gearScale;
+        mainGear.add(bogieBeam);
+      }
 
-      for (const wz of [-0.78, 0.78]) {
-        for (const wx of [-0.44, 0.44]) {
-          const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.38, 22), this.tireRubberMat);
+      for (const wz of zRows) {
+        for (const wx of [-0.44 * gearScale, 0.44 * gearScale]) {
+          const tire = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.68 * gearScale, 0.68 * gearScale, 0.38 * gearScale, 20),
+            this.tireRubberMat
+          );
           tire.rotation.z = Math.PI / 2;
-          tire.position.set(wx, -3.28, wz);
-          const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.4, 14), this.chromeMat);
+          tire.position.set(wx, -3.28 * gearScale, wz * gearScale);
+          const hub = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.32 * gearScale, 0.32 * gearScale, 0.4 * gearScale, 14),
+            this.chromeMat
+          );
           hub.rotation.z = Math.PI / 2;
           hub.position.copy(tire.position);
           mainGear.add(tire, hub);
@@ -914,8 +1114,10 @@ export class AirbusA350 {
       this.wingsAndTailGroup.add(mainGear);
       this.gearGroups.push({ group: mainGear, foldAxis: 'z', dir: -side });
     }
+  }
 
-    this._applyGearPose(0.0);
+  _buildLandingGear() {
+    this._buildStandardLandingGear();
   }
 
   _applyGearPose(progress) {
@@ -953,31 +1155,15 @@ export class AirbusA350 {
     return sprite;
   }
 
-  _buildExteriorLightsAndTrails() {
-    // Port Red (-X) & Starboard Green (+X) Wingtip Nav Lights
+  _initReusableLightsAndTrails() {
     this.portNavLight = this._createGlowSprite(0xff2626, 2.4);
-    this.leftWingtipAnchor.add(this.portNavLight);
-
     this.stbdNavLight = this._createGlowSprite(0x1eff6e, 2.4);
-    this.rightWingtipAnchor.add(this.stbdNavLight);
-
-    // Airbus Double-Flash White LED Strobes (Left Sharklet, Right Sharklet, Tailcone)
     this.strobeLeft = this._createGlowSprite(0xe8f4ff, 4.8);
     this.strobeRight = this._createGlowSprite(0xe8f4ff, 4.8);
     this.strobeTail = this._createGlowSprite(0xe8f4ff, 3.8);
-    this.leftWingtipAnchor.add(this.strobeLeft);
-    this.rightWingtipAnchor.add(this.strobeRight);
-    this.strobeTail.position.set(0, 1.32, 33.8);
-    this.wingsAndTailGroup.add(this.strobeTail);
-
-    // Red Anti-Collision Beacons (Crown & Belly)
     this.beaconTop = this._createGlowSprite(0xff1e1e, 3.4);
-    this.beaconTop.position.set(0, 3.25, -3.5);
     this.beaconBottom = this._createGlowSprite(0xff1e1e, 3.4);
-    this.beaconBottom.position.set(0, -3.32, -2.0);
-    this.wingsAndTailGroup.add(this.beaconTop, this.beaconBottom);
 
-    // Subtle Wingtip Condensation / Engine Contrail Ribbons
     this.contrailPointsCount = 90;
     this.contrailHistoryL = [];
     this.contrailHistoryR = [];
@@ -987,7 +1173,7 @@ export class AirbusA350 {
       const mat = new THREE.LineBasicMaterial({
         color: 0xf1f7ff,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.36,
       });
       const line = new THREE.Line(geo, mat);
       line.frustumCulled = false;
@@ -1013,31 +1199,47 @@ export class AirbusA350 {
     }
   }
 
-  // Switch interior/exterior visibility cleanly per active camera mode
   configureForCameraMode(mode) {
+    this._activeCameraMode = mode;
+    const camCfg = this.aircraftType.cameras;
+    const hasCabin = this.aircraftType.hasPassengerCabin;
+
     if (mode === 'cockpit') {
       this.exteriorFuselageGroup.visible = false;
       this.cockpitInteriorGroup.visible = true;
       this.cabinInteriorGroup.visible = false;
       if (this.avionics) this.avionics.activeSeatLabel = 'CAPT OIS';
     } else if (mode === 'cabin_front') {
-      // Seat 6A: Forward Port window looking aft-left straight into the spinning 22-blade Rolls-Royce Trent XWB turbofan & chrome intake lip!
-      this.exteriorFuselageGroup.visible = false;
-      this.cockpitInteriorGroup.visible = false;
-      this.cabinInteriorGroup.visible = true;
-      this.cabinInteriorGroup.position.set(-2.34, 0.42, -15.8);
-      this.photorealCabin.setMirroredForPortSide(true);
-      if (this.avionics) this.avionics.activeSeatLabel = 'SEAT 6A';
+      if (!hasCabin) {
+        // Single-seat stealth jet: Top-Gun Left Intake Action Camera!
+        this.exteriorFuselageGroup.visible = true;
+        this.cockpitInteriorGroup.visible = false;
+        this.cabinInteriorGroup.visible = false;
+      } else {
+        this.exteriorFuselageGroup.visible = false;
+        this.cockpitInteriorGroup.visible = false;
+        this.cabinInteriorGroup.visible = true;
+        const p = camCfg.cabinFrontPos;
+        this.cabinInteriorGroup.position.set(p[0], p[1], p[2]);
+        this.photorealCabin.setMirroredForPortSide(true);
+        if (this.avionics) this.avionics.activeSeatLabel = 'SEAT 6A';
+      }
     } else if (mode === 'cabin_wing') {
-      // Seat 28K: Aft-of-wing Starboard window framing 13.3" IFE + swept carbon "NO STEP" wing + upturned cyan Sharklet!
-      this.exteriorFuselageGroup.visible = false;
-      this.cockpitInteriorGroup.visible = false;
-      this.cabinInteriorGroup.visible = true;
-      this.cabinInteriorGroup.position.set(2.34, 0.72, 16.5);
-      this.photorealCabin.setMirroredForPortSide(false);
-      if (this.avionics) this.avionics.activeSeatLabel = 'SEAT 28K';
+      if (!hasCabin) {
+        // Single-seat stealth jet: Top-Gun Over-Wing Action Camera!
+        this.exteriorFuselageGroup.visible = true;
+        this.cockpitInteriorGroup.visible = false;
+        this.cabinInteriorGroup.visible = false;
+      } else {
+        this.exteriorFuselageGroup.visible = false;
+        this.cockpitInteriorGroup.visible = false;
+        this.cabinInteriorGroup.visible = true;
+        const p = camCfg.cabinWingPos;
+        this.cabinInteriorGroup.position.set(p[0], p[1], p[2]);
+        this.photorealCabin.setMirroredForPortSide(false);
+        if (this.avionics) this.avionics.activeSeatLabel = this.aircraftType.id === 'a380' ? 'UPPER 76K' : 'SEAT 28K';
+      }
     } else {
-      // Exterior views (Chase, Top-Down Satellite, A350 Tailcam, Orbit, Nose Skywalk)
       this.exteriorFuselageGroup.visible = true;
       this.cockpitInteriorGroup.visible = false;
       this.cabinInteriorGroup.visible = false;
@@ -1045,17 +1247,30 @@ export class AirbusA350 {
   }
 
   update(state, nightFactor, dt) {
-    // Update fuselage cabin window glow texture automatically when transitioning between day and night
     const prevNightGlow = this._nightMode > 0.45;
     this._nightMode = nightFactor;
     if ((nightFactor > 0.45) !== prevNightGlow) {
       this.setLivery(this.liveryIndex);
     }
 
-    // 1. Spin twin 22-blade Rolls-Royce Trent XWB turbofans proportional to N1%
+    // 1. Spin turbofan rotors proportional to N1%
     const rpmRadPerSec = 14.0 + state.throttle * 46.0;
     for (let i = 0; i < this.fanRotors.length; i++) {
-      this.fanRotors[i].rotation.z += rpmRadPerSec * dt * (i === 0 ? 1 : -1);
+      this.fanRotors[i].rotation.z += rpmRadPerSec * dt * (i % 2 === 0 ? 1 : -1);
+    }
+
+    // 1b. Pulse supersonic Mach shock-diamond afterburner plumes (Concorde & F-35S!)
+    if (this.afterburnerPlumes.length > 0) {
+      const burnerPower = state.boostActive ? 1.35 : Math.max(0.0, (state.throttle - 0.35) / 0.65);
+      const flicker = 0.92 + Math.sin(performance.now() * 0.045) * 0.08;
+      for (const plume of this.afterburnerPlumes) {
+        plume.visible = burnerPower > 0.03;
+        plume.scale.set(
+          0.75 + burnerPower * 0.3,
+          0.75 + burnerPower * 0.3,
+          (0.35 + burnerPower * 0.95) * flicker
+        );
+      }
     }
 
     // 2. Dynamic Aero-Elastic Carbon Wing Flex!

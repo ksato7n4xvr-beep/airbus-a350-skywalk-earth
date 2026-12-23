@@ -323,6 +323,45 @@ export class PhotorealCabin {
       shadeLip.position.set(0.275, winCenterY + winH * 0.5 - 0.04, wz);
       g.add(shadeLip);
 
+      // Dual-Pane Pressurized Acrylic Cabin Window Glass (reflects real HDR sky/sunlight with clearcoat Fresnel sheen!)
+      if (!this._cabinAcrylicGlassMat) {
+        const gCanvas = document.createElement('canvas');
+        gCanvas.width = 256;
+        gCanvas.height = 256;
+        const gCtx = gCanvas.getContext('2d');
+        const gGrad = gCtx.createLinearGradient(0, 0, 256, 256);
+        gGrad.addColorStop(0, 'rgba(186, 230, 253, 0.26)');
+        gGrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.03)');
+        gGrad.addColorStop(0.75, 'rgba(224, 242, 254, 0.14)');
+        gGrad.addColorStop(1, 'rgba(15, 23, 42, 0.22)');
+        gCtx.fillStyle = gGrad;
+        gCtx.fillRect(0, 0, 256, 256);
+        const gTex = new THREE.CanvasTexture(gCanvas);
+        gTex.colorSpace = THREE.SRGBColorSpace;
+
+        this._cabinAcrylicGlassMat = new THREE.MeshPhysicalMaterial({
+          map: gTex,
+          transparent: true,
+          opacity: 0.55,
+          roughness: 0.03,
+          metalness: 0.06,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.02,
+          envMapIntensity: 1.75,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const paneShape = new THREE.Shape(
+          this._createRoundedStadiumPath(0, 0, winW - 0.056, winH - 0.056, winR - 0.025, 32).getPoints()
+        );
+        this._cabinAcrylicGlassGeo = new THREE.ShapeGeometry(paneShape, 24);
+        this._cabinAcrylicGlassGeo.rotateY(-Math.PI / 2);
+      }
+      const cabinGlassPane = new THREE.Mesh(this._cabinAcrylicGlassGeo, this._cabinAcrylicGlassMat);
+      cabinGlassPane.position.set(0.308, winCenterY, wz);
+      cabinGlassPane.renderOrder = 3;
+      g.add(cabinGlassPane);
+
       // Authentic 3mm Airplane Pressure-Pane Breather Hole near bottom center of window
       const breatherRing = new THREE.Mesh(new THREE.RingGeometry(0.0022, 0.0045, 12), this.brushedSilverMat);
       breatherRing.rotation.y = -Math.PI / 2;

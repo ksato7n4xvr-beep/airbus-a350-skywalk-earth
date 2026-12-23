@@ -120,26 +120,26 @@ export class CameraController {
     this.modeIndex = idx;
     this.mode = CAMERA_MODES[idx];
 
+    const camCfg = this.airbus?.aircraftType?.cameras;
+
     // Reset free-look angles to cinematic defaults framing interior + exterior together!
     if (this.mode.id === 'cockpit') {
       this.lookYaw = -0.02;
-      this.lookPitch = -0.105; // frames EFB, SVS PFD, ND+VD, ECAM, unobstructed FCU, sculpted left side-stick & panoramic windshield!
+      this.lookPitch = -0.105;
     } else if (this.mode.id === 'cabin_wing') {
-      // Seat 28K: Simultaneously frames 13.3" live-satellite IFE on left + overhead bins/LED coves + smooth window + full swept wing & Sharklet!
-      this.lookYaw = -0.75;
-      this.lookPitch = -0.025;
+      this.lookYaw = camCfg?.cabinWingYaw ?? -0.75;
+      this.lookPitch = camCfg?.cabinWingPitch ?? -0.025;
     } else if (this.mode.id === 'cabin_front') {
-      // Seat 6A: Looks aft-left through the curved panoramic window straight into the spinning 22-blade Rolls-Royce Trent XWB turbofan & chrome lip!
-      this.lookYaw = 2.38;
-      this.lookPitch = -0.2;
+      this.lookYaw = camCfg?.cabinFrontYaw ?? 2.38;
+      this.lookPitch = camCfg?.cabinFrontPitch ?? -0.2;
     } else if (this.mode.id === 'orbit') {
       this.lookYaw = 0.65;
       this.lookPitch = 0.18;
-      this.orbitDistance = 76;
+      this.orbitDistance = (camCfg?.chaseDist ?? 78) * 0.96;
     } else if (this.mode.id === 'chase') {
       this.lookYaw = 0;
       this.lookPitch = 0.08;
-      this.orbitDistance = 78;
+      this.orbitDistance = camCfg?.chaseDist ?? 78;
     } else {
       this.lookYaw = 0;
       this.lookPitch = 0;
@@ -161,7 +161,7 @@ export class CameraController {
   }
 
   addZoomDelta(factor) {
-    this.orbitDistance = THREE.MathUtils.clamp(this.orbitDistance * factor, 28, 320);
+    this.orbitDistance = THREE.MathUtils.clamp(this.orbitDistance * factor, 18, 360);
   }
 
   updateAspectAndFov(width, height) {
@@ -190,14 +190,15 @@ export class CameraController {
     const modeId = this.mode.id;
     const totalYaw = this.lookYaw + this.gyroLookYaw;
     const totalPitch = THREE.MathUtils.clamp(this.lookPitch + this.gyroLookPitch, -1.42, 1.42);
+    const camCfg = this.airbus?.aircraftType?.cameras;
 
     if (isWebXrPresenting) {
       const localAnchor = new THREE.Vector3();
-      if (modeId === 'cockpit') localAnchor.set(-0.54, 1.05, -29.22);
-      else if (modeId === 'cabin_wing') localAnchor.set(2.34, 0.72, 16.5);
-      else if (modeId === 'cabin_front') localAnchor.set(-2.34, 0.42, -15.8);
-      else if (modeId === 'tailcam') localAnchor.set(0, 14.5, 31.8);
-      else if (modeId === 'skywalk') localAnchor.set(0, -0.35, -35.2);
+      if (modeId === 'cockpit') localAnchor.fromArray(camCfg?.cockpitEye || [-0.54, 1.05, -29.22]);
+      else if (modeId === 'cabin_wing') localAnchor.fromArray(camCfg?.cabinWingPos || [2.34, 0.72, 16.5]);
+      else if (modeId === 'cabin_front') localAnchor.fromArray(camCfg?.cabinFrontPos || [-2.34, 0.42, -15.8]);
+      else if (modeId === 'tailcam') localAnchor.fromArray(camCfg?.tailcamEye || [0, 14.48, 31.85]);
+      else if (modeId === 'skywalk') localAnchor.fromArray(camCfg?.skywalkEye || [0, -0.3, -35.4]);
       else localAnchor.set(0, 6.2, 12.0);
 
       const worldAnchor = localAnchor.applyQuaternion(aircraftQuat).add(aircraftPos);
@@ -214,17 +215,16 @@ export class CameraController {
       let basePitch = 0;
 
       if (modeId === 'cockpit') {
-        localEye.set(-0.54, 1.05, -29.22);
+        localEye.fromArray(camCfg?.cockpitEye || [-0.54, 1.05, -29.22]);
       } else if (modeId === 'cabin_wing') {
-        localEye.set(2.34, 0.72, 16.5);
+        localEye.fromArray(camCfg?.cabinWingPos || [2.34, 0.72, 16.5]);
       } else if (modeId === 'cabin_front') {
-        localEye.set(-2.34, 0.42, -15.8);
+        localEye.fromArray(camCfg?.cabinFrontPos || [-2.34, 0.42, -15.8]);
       } else if (modeId === 'tailcam') {
-        // Real Airbus A350 ETACS vertical stabilizer tip camera looking forward along fuselage & wings
-        localEye.set(0, 14.48, 31.85);
-        basePitch = -0.17;
+        localEye.fromArray(camCfg?.tailcamEye || [0, 14.48, 31.85]);
+        basePitch = camCfg?.tailcamPitch ?? -0.17;
       } else if (modeId === 'skywalk') {
-        localEye.set(0, -0.3, -35.4);
+        localEye.fromArray(camCfg?.skywalkEye || [0, -0.3, -35.4]);
         basePitch = -0.05;
       }
 
@@ -241,9 +241,8 @@ export class CameraController {
     }
 
     if (modeId === 'topdown') {
-      // High Satellite Overhead Drone View: tracks aircraft heading gently from 220m above
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(aircraftQuat);
-      const headingYaw = Math.atan2(-fwd.x, -fwd.z); // 0 when facing -Z
+      const headingYaw = Math.atan2(-fwd.x, -fwd.z);
       const height = this.orbitDistance * 2.65;
       const backOffset = height * 0.28;
 
@@ -259,12 +258,11 @@ export class CameraController {
       return;
     }
 
-    // 'chase' or 'orbit' third-person exterior camera
     if (modeId === 'chase') {
       const dist = this.orbitDistance;
-      // Orbit around aircraft in horizon-stabilized aircraft heading frame
+      const chaseH = camCfg?.chaseHeight ?? 14.5;
       const orbitEuler = new THREE.Euler(-totalPitch, totalYaw, 0, 'YXZ');
-      const localOffset = new THREE.Vector3(0, 14.5, dist).applyEuler(orbitEuler);
+      const localOffset = new THREE.Vector3(0, chaseH, dist).applyEuler(orbitEuler);
 
       // Blend 70% aircraft quaternion with 30% horizon-level yaw so rolling feels dynamic without disorienting!
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(aircraftQuat);
